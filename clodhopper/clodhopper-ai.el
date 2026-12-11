@@ -21,8 +21,8 @@
   :type 'symbol
   :group 'clodhopper)
 
-(defcustom clodhopper-chat-buffer "*The Clod*"
-  "Name of the chat buffer."
+(defcustom clodhopper-chat-buffer "The Clod"
+  "Name of the chat buffer (and its tab)."
   :type 'string
   :group 'clodhopper)
 

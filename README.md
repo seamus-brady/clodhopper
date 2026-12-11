@@ -31,6 +31,8 @@ Everything is in the **Clod** menu. The first two items are also in the right-cl
 | Claude Code Panel | Runs [Claude Code](https://claude.com/claude-code) in a panel on the right, in the current project. Choose it again to hide the panel. |
 | Terminal Panel | A terminal at the bottom of the window. Choose it again to hide it. |
 
+The chat, Claude Code and the terminal each have a tab (**The Clod**, **Claude Code**, **Terminal**), like any file, so you can switch to them, close them and drag them with the tabs. Inside a terminal, Ctrl keys go to the program running in it; Ctrl-Tab still moves between tabs.
+
 The chat uses Claude Opus 5.5 by default. Set `clodhopper-model` to change it.
 
 ### Claude API key
