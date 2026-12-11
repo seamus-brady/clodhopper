@@ -107,9 +107,9 @@ panel on the right."
       (clodhopper-claude-code)
       (let ((window (get-buffer-window clodhopper-claude-buffer)))
         (should (eq (window-in-direction 'right file-window) window))
-        (should (member "/bin/cat"
-                        (process-command
-                         (get-buffer-process clodhopper-claude-buffer))))
+        (should (string-match-p "exec /bin/cat\\'"
+                                (car (last (process-command
+                                            (get-buffer-process clodhopper-claude-buffer))))))
         (with-current-buffer clodhopper-claude-buffer
           (should (equal default-directory temporary-file-directory)))))))
 
@@ -171,8 +171,8 @@ dragging selects text and right-click opens the menu."
       (should (eq (key-binding (kbd "C-v")) 'cua-paste))
       (should (eq (key-binding [?\s-v]) 'cua-paste))
       (let (pasted)
-        (cl-letf (((symbol-function 'eat-yank)
-                   (lambda () (interactive) (setq pasted t))))
+        (cl-letf (((symbol-function 'vterm-yank)
+                   (lambda (&optional _) (interactive) (setq pasted t))))
           (call-interactively #'cua-paste))
         (should pasted))
       ;; and in a file buffer paste is still a normal paste
@@ -181,13 +181,8 @@ dragging selects text and right-click opens the menu."
           (setq kill-ring-yank-pointer kill-ring)
           (call-interactively #'cua-paste)
           (should (equal (buffer-string) "hello"))))
-      (should-not eat-enable-mouse)
-      ;; the program asking for the mouse doesn't take it
-      (eat-term-process-output eat-terminal "\e[?1003h\e[?1006h")
-      (eat-term-redisplay eat-terminal)
-      (dolist (key '([down-mouse-1] [drag-mouse-1] [down-mouse-3] [mouse-3] [mouse-movement]))
-        (ert-info ((key-description key) :prefix "key: ")
-          (should-not (eq (key-binding key) 'eat-self-input))))
+      ;; dragging selects text, as in a file
+      (should (eq (key-binding [down-mouse-1]) 'mouse-drag-region))
       ;; nothing in the terminal takes the right button, so it opens
       ;; the Mousemacs right-click menu, as in a file
       (should-not (local-key-binding [mouse-3]))
@@ -206,11 +201,8 @@ word wrap jumbled Claude Code's full-width lines as it redrew."
           (should-not (and (boundp mode) (symbol-value mode)))))
       (should truncate-lines)
       (should (eq buffer-undo-list t))
-      ;; the terminal is no wider than the window
-      (eat--adjust-process-window-size (get-buffer-process (current-buffer))
-                                       (get-buffer-window-list nil nil t))
-      (should (<= (car (eat-term-size eat-terminal))
-                  (window-max-chars-per-line)))))
+      ;; no line-number margin, so the terminal is as wide as the window
+      (should (= (vterm--get-margin-width) 0))))
   ;; file buffers keep them
   (with-temp-buffer
     (text-mode)
@@ -257,7 +249,7 @@ word wrap jumbled Claude Code's full-width lines as it redrew."
 (ert-deftest clodhopper-test-no-beacon-in-terminals ()
   "Beacon's cursor flash kept terminals redrawing nonstop, which could
 freeze Emacs on macOS when the toolbar was clicked."
-  (should (memq 'eat-mode beacon-dont-blink-major-modes)))
+  (should (memq 'vterm-mode beacon-dont-blink-major-modes)))
 
 (ert-deftest clodhopper-test-quiet-native-comp ()
   (should (eq native-comp-async-report-warnings-errors 'silent)))
@@ -269,7 +261,7 @@ freeze Emacs on macOS when the toolbar was clicked."
       (clodhopper-claude-code)
       (dolist (key '("C-a" "C-e" "C-r" "C-k" "C-w" "C-o" "C-f" "C-b" "C-d" "C-n"))
         (ert-info (key :prefix "key: ")
-          (should (string-prefix-p "eat-" (symbol-name (key-binding (kbd key))))))))
+          (should (eq (key-binding (kbd key)) 'vterm--self-insert)))))
     ;; but not in file buffers
     (with-temp-buffer
       (should (eq (key-binding (kbd "C-s")) 'save-buffer)))))
@@ -391,8 +383,8 @@ last one used."
         (let ((file-window (selected-window))
               sent)
           (cl-letf (((symbol-function 'clodhopper--ready-p) #'always)
-                    ((symbol-function 'eat-term-send-string-as-yank)
-                     (lambda (_term args) (setq sent (apply #'concat args)))))
+                    ((symbol-function 'vterm-send-string)
+                     (lambda (string &optional _paste) (setq sent string))))
             (clodhopper-send-to-claude))
           (should-not (region-active-p))
           (let ((panel (get-buffer-window clodhopper-claude-buffer)))
@@ -404,16 +396,16 @@ last one used."
                                   (expand-file-name "foo.el" dir))))))))))
 
 (ert-deftest clodhopper-test-send-uses-bracketed-paste ()
-  "When Claude Code is ready, the text is pasted, not typed, so its
-newlines don't send the message."
+  "The text is pasted, not typed, so its newlines don't send the message."
   (clodhopper-test-with-panel clodhopper-claude-buffer
     (let ((clodhopper-claude-program "/bin/cat")
           sent)
       (clodhopper-claude-code)
-      (let ((terminal (buffer-local-value 'eat-terminal (current-buffer))))
-        (setf (eat--t-term-bracketed-yank terminal) t)
-        (cl-letf (((symbol-function 'eat-term-send-string-as-yank)
-                   (lambda (term args) (setq sent (cons term args)))))
+      (let ((terminal-buffer (current-buffer)))
+        (cl-letf (((symbol-function 'clodhopper--ready-p) #'always)
+                  ((symbol-function 'vterm-send-string)
+                   (lambda (string &optional paste)
+                     (setq sent (list (current-buffer) string paste)))))
           (with-temp-buffer
             (insert "x = 1")
             (transient-mark-mode 1)
@@ -421,8 +413,24 @@ newlines don't send the message."
             (goto-char (point-max))
             (activate-mark)
             (clodhopper-send-to-claude))
-          (should (eq (car sent) terminal))
-          (should (equal (cdr sent) '("```\nx = 1\n```\n"))))))))
+          (should (equal sent (list terminal-buffer "```\nx = 1\n```\n" t))))))))
+
+(ert-deftest clodhopper-test-ready-to-paste ()
+  "A new session is ready once its screen settles; one that has been
+running a while is ready straight away, even while busy."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat"))
+      (clodhopper-claude-code)
+      (let ((buffer (current-buffer))
+            (inhibit-read-only t))
+        (insert "Claude Code")
+        (should-not (clodhopper--ready-p buffer)) ; just changed
+        (setq clodhopper--last-change (cons (buffer-modified-tick) (- (float-time) 2)))
+        (should (clodhopper--ready-p buffer))     ; settled
+        (insert " is busy")
+        (should-not (clodhopper--ready-p buffer))
+        (setq clodhopper--started (- (float-time) 60))
+        (should (clodhopper--ready-p buffer))))))  ; running a while
 
 (ert-deftest clodhopper-test-send-waits-for-trust ()
   "While Claude Code asks whether to trust the folder, the selection
@@ -433,22 +441,20 @@ waits; if it never gets an answer, the selection is copied instead."
           sent)
       (clodhopper-claude-code)
       (let ((buffer (current-buffer))
-            (terminal (buffer-local-value 'eat-terminal (current-buffer))))
-        (setf (eat--t-term-bracketed-yank terminal) t)
-        (let ((inhibit-read-only t))
-          (with-current-buffer buffer
-            (insert "Is this a project you trust?  Yes, I trust this folder")))
+            (inhibit-read-only t))
+        (setq clodhopper--started (- (float-time) 60))
+        (insert "Is this a project you trust?  Yes, I trust this folder")
         (should-not (clodhopper--ready-p buffer))
-        (cl-letf (((symbol-function 'eat-term-send-string-as-yank)
-                   (lambda (_term args) (setq sent args))))
+        (cl-letf (((symbol-function 'vterm-send-string)
+                   (lambda (string &optional _paste) (setq sent string))))
           (clodhopper--paste buffer "x" 0)
           (should-not sent)
           (should (equal (car kill-ring) "x"))
           ;; once answered, it pastes
-          (let ((inhibit-read-only t))
-            (with-current-buffer buffer (erase-buffer)))
+          (erase-buffer)
+          (insert "Claude Code")
           (clodhopper--paste buffer "y" 0)
-          (should (equal sent '("y"))))))))
+          (should (equal sent "y")))))))
 
 (ert-deftest clodhopper-test-send-needs-selection ()
   (with-temp-buffer

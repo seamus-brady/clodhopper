@@ -17,6 +17,7 @@ git clone --recurse-submodules https://github.com/seamus-brady/clodhopper.git ~/
 ```
 
 - Install [Claude Code](https://claude.com/claude-code) and log in to it once.
+- Install the tools the terminal needs to build itself once: `brew install cmake libtool` on a Mac (`apt install cmake libtool-bin` on Debian/Ubuntu). Clodhopper's terminal is [vterm](https://github.com/akermu/emacs-libvterm), a real terminal emulator, so Claude Code draws properly.
 - Restart Emacs. The first start takes a few moments while it downloads and installs all packages.
 
 ## The Clod menu

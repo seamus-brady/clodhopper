@@ -2,17 +2,22 @@
 
 ;;; Commentary:
 ;;
-;; A terminal panel below the file windows, and a Claude Code panel on
-;; the right.  Both use eat, a terminal written in Emacs Lisp (no
-;; compiling needed), so full-screen programs like Claude Code work.
+;; A terminal panel below the file windows, and Claude Code panels on
+;; the right.  Both use vterm, a real terminal emulator (libvterm, as
+;; used by Neovim), so full-screen programs like Claude Code draw
+;; properly.  vterm compiles a small module the first time it loads,
+;; which needs cmake and libtool (on a Mac: brew install cmake libtool).
 
 ;;; Code:
 
 (require 'project)
 (require 'clodhopper-panel)
 
-(use-package eat :ensure t)
-(require 'eat)
+(use-package vterm
+  :ensure t
+  ;; compile vterm's module without asking (asking would stop start-up)
+  :init (setq vterm-always-compile-module t))
+(require 'vterm)
 
 (defcustom clodhopper-claude-program "claude"
   "The Claude Code command."
@@ -33,29 +38,21 @@
 ;; Mousemacs shortcuts.  Click another window to leave the terminal.
 (defun clodhopper--terminal-keys ()
   (setq-local override-global-mode nil))
-(add-hook 'eat-mode-hook #'clodhopper--terminal-keys)
+(add-hook 'vterm-mode-hook #'clodhopper--terminal-keys)
 
 ;; ...except Ctrl-Tab, which still moves between tabs
-(dolist (map (list eat-semi-char-mode-map eat-char-mode-map))
-  (define-key map [C-tab] #'tab-line-switch-to-next-tab)
-  (define-key map [C-S-tab] #'tab-line-switch-to-prev-tab)
-  (define-key map [C-S-iso-lefttab] #'tab-line-switch-to-prev-tab))
+(define-key vterm-mode-map [C-tab] #'tab-line-switch-to-next-tab)
+(define-key vterm-mode-map [C-S-tab] #'tab-line-switch-to-prev-tab)
+(define-key vterm-mode-map [C-S-iso-lefttab] #'tab-line-switch-to-prev-tab)
 
 ;; Paste (Ctrl-V, Cmd-V, Edit > Paste) sends the text to the program
 ;; in a terminal, rather than into the terminal's screen.  These all
 ;; run `cua-paste', which takes priority over the terminal's own keys.
 (defun clodhopper--terminal-paste (paste &rest args)
-  (if (and (derived-mode-p 'eat-mode)
-           (or eat--semi-char-mode eat--char-mode))
-      (call-interactively #'eat-yank)
+  (if (derived-mode-p 'vterm-mode)
+      (call-interactively #'vterm-yank)
     (apply paste args)))
 (advice-add 'cua-paste :around #'clodhopper--terminal-paste)
-
-;; The mouse stays with Emacs: drag to select and copy, right-click
-;; for the menu, the wheel scrolls back through the output.  (Claude
-;; Code asks for every mouse event, which took all of these away, and
-;; made Emacs redraw on every mouse movement.)
-(setq eat-enable-mouse nil)
 
 (defcustom clodhopper-terminal-buffer "Terminal"
   "Name for new terminal tabs."
@@ -72,6 +69,9 @@
 (defvar-local clodhopper--kind nil
   "In terminals Clodhopper started: `claude' or `terminal'.")
 (put 'clodhopper--kind 'permanent-local t)
+
+(defvar-local clodhopper--started nil
+  "When the program in this terminal started.")
 
 (defun clodhopper--buffers (kind)
   "Live terminal buffers of KIND, most recently used first."
@@ -92,12 +92,11 @@
   "Modes turned off in terminals.")
 
 (defun clodhopper--terminal-display ()
-  (when (derived-mode-p 'eat-mode)
+  (when (derived-mode-p 'vterm-mode)
     (dolist (mode clodhopper--not-in-terminals)
       (when (and (boundp mode) (symbol-value mode))
         (funcall mode -1)))
-    (setq-local truncate-lines t)
-    (setq buffer-undo-list t)))
+    (setq-local truncate-lines t)))
 ;; late, after Mousemacs's global modes have turned on
 (add-hook 'after-change-major-mode-hook #'clodhopper--terminal-display 90)
 
@@ -106,17 +105,11 @@
 ;; 100 times a second, and on macOS a toolbar click during a redraw
 ;; could freeze Emacs.
 (with-eval-after-load 'beacon
-  (add-to-list 'beacon-dont-blink-major-modes 'eat-mode))
+  (add-to-list 'beacon-dont-blink-major-modes 'vterm-mode))
 
-;; close the panel when the program in it exits
-(defun clodhopper--terminal-exited (process)
-  (let ((buffer (process-buffer process)))
-    (when (and (buffer-live-p buffer)
-               (buffer-local-value 'clodhopper--kind buffer))
-      (clodhopper-panel-hide buffer)
-      (let ((kill-buffer-query-functions nil))
-        (kill-buffer buffer)))))
-(add-hook 'eat-exit-hook #'clodhopper--terminal-exited)
+;; When the program in a terminal exits, vterm closes its tab (and the
+;; panel closes with it)
+(setq vterm-kill-buffer-on-exit t)
 
 ;;; The Clod folder: Claude's workspace and bench
 
@@ -180,12 +173,14 @@ if there is no workspace."
 (defun clodhopper--terminal (kind name program &optional dir)
   "Start PROGRAM in a terminal of KIND called NAME, in DIR.
 DIR defaults to the current project."
-  (let* ((default-directory (or dir (clodhopper--project-dir)))
-         (buffer (eat-make name program)))
+  (let ((dir (or dir (clodhopper--project-dir)))
+        (vterm-shell program)
+        (buffer (generate-new-buffer name)))
     (with-current-buffer buffer
-      (setq clodhopper--kind kind)
-      ;; no *stars*, so it always has a tab, like a file
-      (rename-buffer name t))
+      (setq default-directory (file-name-as-directory dir))
+      (vterm-mode)
+      (setq clodhopper--kind kind
+            clodhopper--started (float-time)))
     buffer))
 
 (defun clodhopper--panel-toggle (kind direction size make)
@@ -259,15 +254,26 @@ Rename the tab (right-click it) to name the session."
                                      end))))
      "```\n" text (if (string-suffix-p "\n" text) "" "\n") "```\n")))
 
+(defvar-local clodhopper--last-change nil
+  "(TICK . TIME): when the terminal's screen last changed.")
+
 (defun clodhopper--ready-p (buffer)
   "Non-nil if the program in terminal BUFFER is ready for a paste.
-Claude Code turns on bracketed paste when it starts, but the first
-time in a folder it asks whether to trust it before taking input."
-  (and (eat--t-term-bracketed-yank (buffer-local-value 'eat-terminal buffer))
-       (with-current-buffer buffer
-         (not (save-excursion
-                (goto-char (point-min))
-                (search-forward "trust this folder" nil t))))))
+A program that has just started is ready once its screen has
+settled (unchanged for a second); one that has been running a while
+is ready straight away, even while busy (Claude Code takes typing
+while it works).  Either way not while Claude Code is asking whether
+to trust the folder, which it does the first time in a folder."
+  (with-current-buffer buffer
+    (let ((tick (buffer-modified-tick)))
+      (unless (eql (car clodhopper--last-change) tick)
+        (setq clodhopper--last-change (cons tick (float-time))))
+      (and (> (buffer-size) 0)
+           (or (> (- (float-time) (or clodhopper--started 0)) 15)
+               (> (- (float-time) (cdr clodhopper--last-change)) 1.0))
+           (not (save-excursion
+                  (goto-char (point-min))
+                  (search-forward "trust this folder" nil t)))))))
 
 (defun clodhopper--paste (buffer text tries)
   "Paste TEXT into the terminal in BUFFER once the program is ready.
@@ -276,8 +282,8 @@ Check up to TRIES more times; then copy TEXT so it can be pasted by hand."
              (process-live-p (get-buffer-process buffer)))
     (cond
      ((clodhopper--ready-p buffer)
-      (eat-term-send-string-as-yank (buffer-local-value 'eat-terminal buffer)
-                                    (list text)))
+      (with-current-buffer buffer
+        (vterm-send-string text t)))
      ((> tries 0)
       (run-at-time 0.2 nil #'clodhopper--paste buffer text (1- tries)))
      (t
@@ -299,7 +305,7 @@ your question and press Return in the panel."
     (deactivate-mark)
     (clodhopper--show-claude buffer)
     ;; a new Claude Code takes a few seconds to start
-    (clodhopper--paste buffer text (if existing 0 clodhopper--claude-start-checks))))
+    (clodhopper--paste buffer text clodhopper--claude-start-checks)))
 
 (provide 'clodhopper-terminal)
 
