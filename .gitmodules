@@ -1,0 +1,3 @@
+[submodule "mousemacs"]
+	path = mousemacs
+	url = https://github.com/seamus-brady/mousemacs.git
