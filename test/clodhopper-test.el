@@ -236,11 +236,15 @@ word wrap jumbled Claude Code's full-width lines as it redrew."
         (while (and (buffer-live-p buffer) (< (float-time) deadline))
           (accept-process-output nil 0.1))
         (should-not (buffer-live-p buffer)))
-      ;; its panel closed with it
+      ;; its panel closed with it.  (On a first start, vterm's build
+      ;; log can pop up in the panel first, so look for Claude Code
+      ;; rather than for the panel window.)
       (ert-info ((format "%S" (mapcar (lambda (w) (buffer-name (window-buffer w)))
                                       (window-list)))
                  :prefix "windows: ")
-        (should-not (seq-find (lambda (w) (window-parameter w 'clodhopper-panel))
+        (should-not (seq-find (lambda (w) (and (window-parameter w 'clodhopper-panel)
+                                               (buffer-local-value 'clodhopper--kind
+                                                                   (window-buffer w))))
                               (window-list)))))))
 
 (ert-deftest clodhopper-test-panel-hide-when-only-window ()
