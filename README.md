@@ -26,10 +26,24 @@ git clone --recurse-submodules https://github.com/seamus-brady/clodhopper.git ~/
 | Claude Code Panel | Runs Claude Code in a panel on the right, in the current project. Choose it again to hide the panel. |
 | Terminal Panel | A terminal at the bottom of the window. Choose it again to hide it. |
 | Send to Claude Code | Pastes the selected text into Claude Code, with the file and line numbers it came from, so you can ask about it. Nothing is sent until you type your question and press Return. Also in the right-click menu. |
+| Show Bench in File Explorer | Shows Claude's clones of the repos it works on (see below). |
+| Show Workspace in File Explorer | Shows Claude's rules, notes and plans. |
 
 Claude Code and the terminal each have a tab (**Claude Code**, **Terminal**), like any file, so you can switch to them, close them and drag them with the tabs. Inside a terminal, Ctrl keys go to the program running in it; Ctrl-Tab still moves between tabs.
 
 The first time Claude Code runs in a folder it asks whether you trust the folder. Send to Claude Code waits for you to answer before pasting.
+
+## Claude's folder
+
+Claude Code works from its own folder, `~/Clod` (set `clodhopper-clod-dir` to change it):
+
+```
+~/Clod/
+  workspace/   where Claude Code starts: CLAUDE.md (its rules), notes and plans, in a git repo
+  bench/       Claude's clones of the GitHub repos it works on (not in git, can be deleted)
+```
+
+The workspace's `CLAUDE.md` tells Claude how to use the bench (clone there, work on a branch, open a PR), and its `.claude/settings.json` lets Claude work in `../bench`. Without a workspace, Claude Code starts in the current project instead.
 
 ## Development
 

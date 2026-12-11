@@ -27,7 +27,10 @@
     ["Claude Code Panel" clodhopper-claude-code]
     ["Terminal Panel" clodhopper-terminal-toggle]
     "--"
-    ["Send to Claude Code" clodhopper-send-to-claude :active (use-region-p)]))
+    ["Send to Claude Code" clodhopper-send-to-claude :active (use-region-p)]
+    "--"
+    ["Show Bench in File Explorer" clodhopper-show-bench]
+    ["Show Workspace in File Explorer" clodhopper-show-workspace]))
 
 ;;; ...and in the right-click (Edit) menu
 

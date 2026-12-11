@@ -62,8 +62,41 @@
       (should-not (get-buffer-window clodhopper-terminal-buffer))
       (should (= (length (window-list)) 1)))))
 
+(defmacro clodhopper-test-with-clod (&rest body)
+  "Run BODY with a Clod folder holding a workspace and a bench."
+  `(let* ((clodhopper-clod-dir
+           (file-name-as-directory (make-temp-file "clodhopper-clod" t))))
+     (unwind-protect
+         (progn
+           (make-directory (clodhopper-workspace-dir))
+           (make-directory (clodhopper-bench-dir))
+           ,@body)
+       (delete-directory clodhopper-clod-dir t))))
+
+(ert-deftest clodhopper-test-claude-code-in-workspace ()
+  "Claude Code starts in Claude's workspace, wherever you are."
+  (clodhopper-test-with-clod
+   (clodhopper-test-with-panel clodhopper-claude-buffer
+     (let ((clodhopper-claude-program "/bin/cat")
+           (default-directory temporary-file-directory))
+       (clodhopper-claude-code)
+       (with-current-buffer clodhopper-claude-buffer
+         (should (equal default-directory (clodhopper-workspace-dir))))))))
+
+(ert-deftest clodhopper-test-show-bench ()
+  (clodhopper-test-with-clod
+   (let (shown)
+     (cl-letf (((symbol-function 'neotree-dir) (lambda (dir) (setq shown dir))))
+       (clodhopper-show-bench)
+       (should (equal shown (clodhopper-bench-dir)))
+       (clodhopper-show-workspace)
+       (should (equal shown (clodhopper-workspace-dir))))))
+  ;; no Clod folder
+  (should-error (clodhopper-show-bench) :type 'user-error))
+
 (ert-deftest clodhopper-test-claude-code-panel ()
-  "Claude Code runs in the project directory, in a panel on the right."
+  "Without a workspace, Claude Code runs in the current project, in a
+panel on the right."
   (clodhopper-test-with-panel clodhopper-claude-buffer
     (let ((clodhopper-claude-program "/bin/cat")
           (default-directory temporary-file-directory)
@@ -199,13 +232,6 @@
        (with-current-buffer buffer (set-buffer-modified-p nil))
        (kill-buffer buffer))))
 
-(defun clodhopper-test-pasted (buffer)
-  "Wait for the terminal in BUFFER to echo a paste; return its text."
-  (with-current-buffer buffer
-    (dotimes (_ 30)
-      (accept-process-output (get-buffer-process buffer) 0.1))
-    (buffer-substring-no-properties (point-min) (point-max))))
-
 (ert-deftest clodhopper-test-send-selection ()
   "The selection is pasted into Claude Code, with where it came from."
   (clodhopper-test-with-panel clodhopper-claude-buffer
@@ -214,17 +240,20 @@
            (default-directory dir))
       (clodhopper-test-with-selection (expand-file-name "foo.el" dir)
           "(defun foo ()\n  42)\n"
-        (cl-letf (((symbol-function 'clodhopper--ready-p) #'always)
-                  (file-window (selected-window)))
-          (clodhopper-send-to-claude)
+        (let ((file-window (selected-window))
+              sent)
+          (cl-letf (((symbol-function 'clodhopper--ready-p) #'always)
+                    ((symbol-function 'eat-term-send-string-as-yank)
+                     (lambda (_term args) (setq sent (apply #'concat args)))))
+            (clodhopper-send-to-claude))
           (should-not (region-active-p))
           (let ((panel (get-buffer-window clodhopper-claude-buffer)))
             (should (eq (window-in-direction 'right file-window) panel))
             (should (eq (selected-window) panel)))
-          (let ((text (clodhopper-test-pasted clodhopper-claude-buffer)))
-            (should (string-match-p "From foo.el, lines 1-2:" text))
-            (should (string-match-p "(defun foo ()" text))
-            (should (string-match-p "```" text))))))))
+          (should (equal sent
+                         (format "From %s, lines 1-2:\n```\n(defun foo ()\n  42)\n```\n"
+                                 (abbreviate-file-name
+                                  (expand-file-name "foo.el" dir))))))))))
 
 (ert-deftest clodhopper-test-send-uses-bracketed-paste ()
   "When Claude Code is ready, the text is pasted, not typed, so its

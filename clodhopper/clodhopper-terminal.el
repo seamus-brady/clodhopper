@@ -64,9 +64,50 @@
         (kill-buffer buffer)))))
 (add-hook 'eat-exit-hook #'clodhopper--terminal-exited)
 
-(defun clodhopper--terminal (name program)
-  "Start PROGRAM in a terminal buffer called NAME, in the current project."
-  (let* ((default-directory (clodhopper--project-dir))
+;;; The Clod folder: Claude's workspace and bench
+
+(defcustom clodhopper-clod-dir "~/Clod/"
+  "Claude's folder.  It holds two folders:
+workspace/  where Claude Code starts: its rules (CLAUDE.md), notes
+            and plans, kept in a git repo
+bench/      Claude's clones of the repos it works on"
+  :type 'directory
+  :group 'clodhopper)
+
+(defun clodhopper-workspace-dir ()
+  (file-name-as-directory (expand-file-name "workspace" clodhopper-clod-dir)))
+
+(defun clodhopper-bench-dir ()
+  (file-name-as-directory (expand-file-name "bench" clodhopper-clod-dir)))
+
+(defun clodhopper--claude-dir ()
+  "Where Claude Code starts: the workspace, or the current project
+if there is no workspace."
+  (if (file-directory-p (clodhopper-workspace-dir))
+      (clodhopper-workspace-dir)
+    (clodhopper--project-dir)))
+
+(defun clodhopper--show-folder (dir)
+  (unless (file-directory-p dir)
+    (user-error "%s doesn't exist" (abbreviate-file-name dir)))
+  (neotree-dir dir))
+
+(defun clodhopper-show-bench ()
+  "Show Claude's bench, its clones of the repos it works on, in the file explorer."
+  (interactive)
+  (clodhopper--show-folder (clodhopper-bench-dir)))
+
+(defun clodhopper-show-workspace ()
+  "Show Claude's workspace, its rules, notes and plans, in the file explorer."
+  (interactive)
+  (clodhopper--show-folder (clodhopper-workspace-dir)))
+
+;;; Terminals
+
+(defun clodhopper--terminal (name program &optional dir)
+  "Start PROGRAM in a terminal buffer called NAME, in DIR.
+DIR defaults to the current project."
+  (let* ((default-directory (or dir (clodhopper--project-dir)))
          (buffer (eat-make name program)))
     (with-current-buffer buffer
       (setq clodhopper--terminal-p t)
@@ -86,10 +127,12 @@
     (user-error "Claude Code isn't installed: see https://claude.com/claude-code")))
 
 (defun clodhopper--make-claude ()
-  (clodhopper--terminal clodhopper-claude-buffer clodhopper-claude-program))
+  (clodhopper--terminal clodhopper-claude-buffer clodhopper-claude-program
+                        (clodhopper--claude-dir)))
 
 (defun clodhopper-claude-code ()
-  "Show or hide Claude Code in a panel on the right, in the current project."
+  "Show or hide Claude Code in a panel on the right.
+It starts in Claude's workspace (see `clodhopper-clod-dir')."
   (interactive)
   (clodhopper--check-claude)
   (clodhopper-panel-toggle clodhopper-claude-buffer 'right 0.45
@@ -108,8 +151,9 @@
          (file (buffer-file-name)))
     (concat
      (when file
+       ;; the full path: Claude Code runs in its workspace, not here
        (format "From %s, lines %d-%d:\n"
-               (file-relative-name file (clodhopper--project-dir))
+               (abbreviate-file-name file)
                (line-number-at-pos start)
                (line-number-at-pos (if (and (> end start)
                                             (eq (char-before end) ?\n))
