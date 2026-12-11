@@ -51,9 +51,6 @@
       server-name (format "clodhopper-test-%d" (emacs-pid)))
 (package-initialize)
 
-;; never use a real key or ~/.authinfo in the tests
-(setenv "ANTHROPIC_API_KEY" nil)
-(setq auth-sources nil)
 
 (load (expand-file-name "init.el" clodhopper-test-home) nil t)
 

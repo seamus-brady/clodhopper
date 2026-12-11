@@ -81,14 +81,81 @@
    clodhopper-terminal-buffer 'below 0.3
    (lambda () (clodhopper--terminal clodhopper-terminal-buffer (clodhopper--shell)))))
 
+(defun clodhopper--check-claude ()
+  (unless (executable-find clodhopper-claude-program)
+    (user-error "Claude Code isn't installed: see https://claude.com/claude-code")))
+
+(defun clodhopper--make-claude ()
+  (clodhopper--terminal clodhopper-claude-buffer clodhopper-claude-program))
+
 (defun clodhopper-claude-code ()
   "Show or hide Claude Code in a panel on the right, in the current project."
   (interactive)
-  (unless (executable-find clodhopper-claude-program)
-    (user-error "Claude Code isn't installed: see https://claude.com/claude-code"))
-  (clodhopper-panel-toggle
-   clodhopper-claude-buffer 'right 0.45
-   (lambda () (clodhopper--terminal clodhopper-claude-buffer clodhopper-claude-program))))
+  (clodhopper--check-claude)
+  (clodhopper-panel-toggle clodhopper-claude-buffer 'right 0.45
+                           #'clodhopper--make-claude))
+
+;;; Send to Claude Code
+
+(defvar clodhopper--claude-start-checks 300
+  "How many times (5 a second) to check if a new Claude Code is ready.")
+
+(defun clodhopper--selection-for-claude ()
+  "The selected text, quoted, with the file and lines it came from."
+  (let* ((start (region-beginning))
+         (end (region-end))
+         (text (buffer-substring-no-properties start end))
+         (file (buffer-file-name)))
+    (concat
+     (when file
+       (format "From %s, lines %d-%d:\n"
+               (file-relative-name file (clodhopper--project-dir))
+               (line-number-at-pos start)
+               (line-number-at-pos (if (and (> end start)
+                                            (eq (char-before end) ?\n))
+                                       (1- end)
+                                     end))))
+     "```\n" text (if (string-suffix-p "\n" text) "" "\n") "```\n")))
+
+(defun clodhopper--ready-p (buffer)
+  "Non-nil if the program in terminal BUFFER is ready for a paste.
+Claude Code turns on bracketed paste when it starts, but the first
+time in a folder it asks whether to trust it before taking input."
+  (and (eat--t-term-bracketed-yank (buffer-local-value 'eat-terminal buffer))
+       (with-current-buffer buffer
+         (not (save-excursion
+                (goto-char (point-min))
+                (search-forward "trust this folder" nil t))))))
+
+(defun clodhopper--paste (buffer text tries)
+  "Paste TEXT into the terminal in BUFFER once the program is ready.
+Check up to TRIES more times; then copy TEXT so it can be pasted by hand."
+  (when (and (buffer-live-p buffer)
+             (process-live-p (get-buffer-process buffer)))
+    (cond
+     ((clodhopper--ready-p buffer)
+      (eat-term-send-string-as-yank (buffer-local-value 'eat-terminal buffer)
+                                    (list text)))
+     ((> tries 0)
+      (run-at-time 0.2 nil #'clodhopper--paste buffer text (1- tries)))
+     (t
+      (kill-new text)
+      (message "Claude Code isn't ready: the selection is copied, paste it with Edit > Paste")))))
+
+(defun clodhopper-send-to-claude ()
+  "Paste the selected text into Claude Code, to ask about it there.
+Opens the Claude Code panel if needed.  Nothing is sent to Claude
+until you type your question and press Return in the panel."
+  (interactive)
+  (unless (use-region-p) (user-error "Select some text first"))
+  (clodhopper--check-claude)
+  (let* ((text (clodhopper--selection-for-claude))
+         (existing (get-buffer clodhopper-claude-buffer))
+         (buffer (or existing (clodhopper--make-claude))))
+    (deactivate-mark)
+    (clodhopper-panel-show buffer 'right 0.45)
+    ;; a new Claude Code takes a few seconds to start
+    (clodhopper--paste buffer text (if existing 0 clodhopper--claude-start-checks))))
 
 (provide 'clodhopper-terminal)
 

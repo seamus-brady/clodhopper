@@ -2,44 +2,19 @@
 
 ;;; Commentary:
 ;;
-;; Loaded by run-tests.el after the full config has been loaded.  No
-;; test talks to the Claude API: requests are built with :dry-run.
+;; Loaded by run-tests.el after the full config has been loaded.
+;; Claude Code is stood in for by /bin/cat.
 
 ;;; Code:
 
 (require 'ert)
 (require 'cl-lib)
 
-(defmacro clodhopper-test-with-key (env authinfo &rest body)
-  "Run BODY with ANTHROPIC_API_KEY set to ENV and ~/.authinfo holding AUTHINFO."
-  (declare (indent 2))
-  `(let* ((file (make-temp-file "clodhopper-authinfo"))
-          (process-environment (copy-sequence process-environment))
-          (auth-sources (list file)))
-     (unwind-protect
-         (progn
-           (setenv "ANTHROPIC_API_KEY" ,env)
-           (with-temp-file file (insert (or ,authinfo "")))
-           (auth-source-forget-all-cached)
-           (cl-letf (((symbol-function 'exec-path-from-shell-copy-env) #'ignore))
-             ,@body))
-       (delete-file file)
-       (auth-source-forget-all-cached))))
-
-(defmacro clodhopper-test-with-chat (&rest body)
-  "Run BODY, then remove the chat buffer and any panels it made."
-  `(save-window-excursion
-     (unwind-protect (progn ,@body)
-       (when (get-buffer clodhopper-chat-buffer)
-         (with-current-buffer clodhopper-chat-buffer
-           (set-buffer-modified-p nil))
-         (kill-buffer clodhopper-chat-buffer)))))
-
 ;;;; Loading
 
 (ert-deftest clodhopper-test-loads-on-mousemacs ()
   "Clodhopper loads on top of Mousemacs as a library."
-  (dolist (feature '(mousemacs clodhopper clodhopper-ai clodhopper-terminal))
+  (dolist (feature '(mousemacs clodhopper clodhopper-terminal))
     (should (featurep feature)))
   ;; Clodhopper's own custom.el, not Mousemacs's
   (should (equal custom-file (expand-file-name "custom.el" user-emacs-directory)))
@@ -48,84 +23,16 @@
   (should (memq 'mousemacs-default custom-enabled-themes)))
 
 (ert-deftest clodhopper-test-menus ()
-  "The Clod menu is in the menu bar, and Ask the Clod is in the Edit menu."
+  "The Clod menu is in the menu bar, and Send to Claude Code is in the Edit menu."
   (should (keymapp (lookup-key global-map [menu-bar clod])))
   (let ((menus (mapcar (lambda (keys) (aref keys 1))
                        (seq-filter (lambda (keys) (eq (aref keys 0) 'menu-bar))
-                                   (where-is-internal 'clodhopper-ask global-map)))))
+                                   (where-is-internal 'clodhopper-send-to-claude global-map)))))
     (should (memq 'clod menus))
-    (should (memq 'edit menus))))
-
-;;;; Claude backend
-
-(ert-deftest clodhopper-test-backend ()
-  (should (eq gptel-backend clodhopper-backend))
-  (should (equal (gptel-backend-name gptel-backend) "Claude"))
-  (should (equal (gptel-backend-host gptel-backend) "api.anthropic.com"))
-  (should (eq gptel-model 'claude-opus-5-5)))
-
-(ert-deftest clodhopper-test-request ()
-  "A request goes to Opus 5.5, streamed, with no sampling parameters."
-  (with-temp-buffer
-    (let* ((fsm (gptel-request "hello" :dry-run t :stream t))
-           (data (plist-get (gptel-fsm-info fsm) :data)))
-      (should (equal (plist-get data :model) "claude-opus-5-5"))
-      (should (eq (plist-get data :stream) t))
-      ;; Opus 5.5 rejects temperature / top_p / top_k
-      (should-not (plist-member data :temperature))
-      (should-not (plist-member data :top_p))
-      (should (>= (plist-get data :max_tokens) 16000)))))
-
-(ert-deftest clodhopper-test-api-key-from-env ()
-  (clodhopper-test-with-key "sk-ant-env" nil
-    (should (equal (clodhopper-api-key) "sk-ant-env"))
-    ;; and gptel sends it
-    (let ((headers (funcall (gptel-backend-header clodhopper-backend) nil)))
-      (should (equal (cdr (assoc "x-api-key" headers)) "sk-ant-env")))))
-
-(ert-deftest clodhopper-test-api-key-from-authinfo ()
-  (clodhopper-test-with-key nil
-      "machine api.anthropic.com login apikey password sk-ant-authinfo\n"
-    (should (equal (clodhopper-api-key) "sk-ant-authinfo"))))
-
-(ert-deftest clodhopper-test-api-key-missing ()
-  (clodhopper-test-with-key "" nil
-    (should-error (clodhopper-api-key) :type 'user-error)))
-
-;;;; Ask / Explain
-
-(ert-deftest clodhopper-test-ask-quotes-selection ()
-  (clodhopper-test-with-chat
-   (with-temp-buffer
-     (insert "(defun foo () 42)")
-     (transient-mark-mode 1)
-     (set-mark (point-min))
-     (goto-char (point-max))
-     (activate-mark)
-     (clodhopper-ask))
-   (with-current-buffer clodhopper-chat-buffer
-     (should gptel-mode)
-     (should (string-match-p "```\n(defun foo () 42)\n```"
-                             (buffer-string))))
-   (should (get-buffer-window clodhopper-chat-buffer))))
-
-(ert-deftest clodhopper-test-explain-sends ()
-  (clodhopper-test-with-chat
-   (let (sent)
-     (cl-letf (((symbol-function 'gptel-send)
-                (lambda (&rest _) (setq sent (buffer-string)))))
-       (with-temp-buffer
-         (insert "x = 1")
-         (transient-mark-mode 1)
-         (set-mark (point-min))
-         (goto-char (point-max))
-         (activate-mark)
-         (clodhopper-explain)))
-     (should (string-match-p "Explain this:\n\n```\nx = 1\n```" sent)))))
-
-(ert-deftest clodhopper-test-explain-needs-selection ()
-  (with-temp-buffer
-    (should-error (clodhopper-explain) :type 'user-error)))
+    (should (memq 'edit menus)))
+  ;; the chat is gone
+  (should-not (fboundp 'clodhopper-ask))
+  (should-not (featurep 'gptel)))
 
 ;;;; Panels
 
@@ -255,27 +162,6 @@
       (should (= (length (window-list)) 1))
       (should-not (eq (window-buffer) (get-buffer clodhopper-claude-buffer))))))
 
-(ert-deftest clodhopper-test-right-panels-stack ()
-  "Opening the chat beside Claude Code stacks it under Claude Code."
-  (clodhopper-test-with-panel clodhopper-claude-buffer
-    (let ((clodhopper-claude-program "/bin/cat")
-          (file-window (selected-window)))
-      (unwind-protect
-          (let ((width (progn (clodhopper-claude-code)
-                              (window-total-width file-window))))
-            (select-window file-window)
-            (clodhopper-ask)
-            (should (= (window-total-width file-window) width))
-            ;; and they share the height
-            (should (>= (window-total-height (get-buffer-window clodhopper-chat-buffer))
-                        (/ (frame-height) 3)))
-            (should (eq (window-in-direction
-                         'below (get-buffer-window clodhopper-claude-buffer))
-                        (get-buffer-window clodhopper-chat-buffer))))
-        (when (get-buffer clodhopper-chat-buffer)
-          (with-current-buffer clodhopper-chat-buffer (set-buffer-modified-p nil))
-          (kill-buffer clodhopper-chat-buffer))))))
-
 (ert-deftest clodhopper-test-quiet-native-comp ()
   (should (eq native-comp-async-report-warnings-errors 'silent)))
 
@@ -291,19 +177,105 @@
     (with-temp-buffer
       (should (eq (key-binding (kbd "C-s")) 'save-buffer)))))
 
-(ert-deftest clodhopper-test-chat-panel ()
-  "The chat opens in a panel on the right."
-  (clodhopper-test-with-panel clodhopper-chat-buffer
-    (let ((file-window (selected-window)))
-      (clodhopper-ask)
-      (should (eq (window-in-direction 'right file-window)
-                  (get-buffer-window clodhopper-chat-buffer)))
-      (with-current-buffer clodhopper-chat-buffer
-        (set-buffer-modified-p nil)))))
-
 (ert-deftest clodhopper-test-claude-code-missing ()
   (let ((clodhopper-claude-program "no-such-claude-program"))
     (should-error (clodhopper-claude-code) :type 'user-error)))
+
+;;;; Send to Claude Code
+
+(defmacro clodhopper-test-with-selection (file text &rest body)
+  "Run BODY in a buffer visiting FILE holding TEXT, all selected."
+  (declare (indent 2))
+  `(let ((buffer (find-file-noselect ,file)))
+     (unwind-protect
+         (with-current-buffer buffer
+           (erase-buffer)
+           (insert ,text)
+           (transient-mark-mode 1)
+           (set-mark (point-min))
+           (goto-char (point-max))
+           (activate-mark)
+           ,@body)
+       (with-current-buffer buffer (set-buffer-modified-p nil))
+       (kill-buffer buffer))))
+
+(defun clodhopper-test-pasted (buffer)
+  "Wait for the terminal in BUFFER to echo a paste; return its text."
+  (with-current-buffer buffer
+    (dotimes (_ 30)
+      (accept-process-output (get-buffer-process buffer) 0.1))
+    (buffer-substring-no-properties (point-min) (point-max))))
+
+(ert-deftest clodhopper-test-send-selection ()
+  "The selection is pasted into Claude Code, with where it came from."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let* ((clodhopper-claude-program "/bin/cat")
+           (dir (file-name-as-directory (make-temp-file "clodhopper-project" t)))
+           (default-directory dir))
+      (clodhopper-test-with-selection (expand-file-name "foo.el" dir)
+          "(defun foo ()\n  42)\n"
+        (cl-letf (((symbol-function 'clodhopper--ready-p) #'always)
+                  (file-window (selected-window)))
+          (clodhopper-send-to-claude)
+          (should-not (region-active-p))
+          (let ((panel (get-buffer-window clodhopper-claude-buffer)))
+            (should (eq (window-in-direction 'right file-window) panel))
+            (should (eq (selected-window) panel)))
+          (let ((text (clodhopper-test-pasted clodhopper-claude-buffer)))
+            (should (string-match-p "From foo.el, lines 1-2:" text))
+            (should (string-match-p "(defun foo ()" text))
+            (should (string-match-p "```" text))))))))
+
+(ert-deftest clodhopper-test-send-uses-bracketed-paste ()
+  "When Claude Code is ready, the text is pasted, not typed, so its
+newlines don't send the message."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat")
+          sent)
+      (clodhopper-claude-code)
+      (let ((terminal (buffer-local-value 'eat-terminal (current-buffer))))
+        (setf (eat--t-term-bracketed-yank terminal) t)
+        (cl-letf (((symbol-function 'eat-term-send-string-as-yank)
+                   (lambda (term args) (setq sent (cons term args)))))
+          (with-temp-buffer
+            (insert "x = 1")
+            (transient-mark-mode 1)
+            (set-mark (point-min))
+            (goto-char (point-max))
+            (activate-mark)
+            (clodhopper-send-to-claude))
+          (should (eq (car sent) terminal))
+          (should (equal (cdr sent) '("```\nx = 1\n```\n"))))))))
+
+(ert-deftest clodhopper-test-send-waits-for-trust ()
+  "While Claude Code asks whether to trust the folder, the selection
+waits; if it never gets an answer, the selection is copied instead."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat")
+          (kill-ring nil)
+          sent)
+      (clodhopper-claude-code)
+      (let ((buffer (current-buffer))
+            (terminal (buffer-local-value 'eat-terminal (current-buffer))))
+        (setf (eat--t-term-bracketed-yank terminal) t)
+        (let ((inhibit-read-only t))
+          (with-current-buffer buffer
+            (insert "Is this a project you trust?  Yes, I trust this folder")))
+        (should-not (clodhopper--ready-p buffer))
+        (cl-letf (((symbol-function 'eat-term-send-string-as-yank)
+                   (lambda (_term args) (setq sent args))))
+          (clodhopper--paste buffer "x" 0)
+          (should-not sent)
+          (should (equal (car kill-ring) "x"))
+          ;; once answered, it pastes
+          (let ((inhibit-read-only t))
+            (with-current-buffer buffer (erase-buffer)))
+          (clodhopper--paste buffer "y" 0)
+          (should (equal sent '("y"))))))))
+
+(ert-deftest clodhopper-test-send-needs-selection ()
+  (with-temp-buffer
+    (should-error (clodhopper-send-to-claude) :type 'user-error)))
 
 ;;;; Byte compilation
 
