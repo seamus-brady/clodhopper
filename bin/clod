@@ -14,7 +14,10 @@ file so nothing needs quoting, and prints the reply as JSON.
   clod claude NAME [--enter] [--focus] [< prompt]
                                              a new Claude Code session
   clod send NAME [--enter] < text            type text into a terminal tab
-  clod focus NAME | clod close NAME          select or close a tab
+  clod read NAME                             print a tab's text (unsaved changes too)
+  clod selection                             what Seamus is looking at, and his selection
+  clod focus NAME                            select a tab
+  clod close NAME [--force]                  close a tab (--force: a running terminal)
   clod move NAME dock|editor [--focus]       move a tab to the other area
   clod rename NAME NEW                       rename a tab
   clod dock show|hide|bottom|right           open, close or move the dock
@@ -53,8 +56,12 @@ def call(request):
             done = subprocess.run([emacsclient(), "--eval", lisp],
                                   capture_output=True, text=True, timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
-            print("clod: Emacs didn't answer in %gs: it may be busy or frozen" % TIMEOUT,
-                  file=sys.stderr)
+            print("clod: Emacs didn't answer in %gs: it may be busy or frozen. "
+                  "It may still do this later, so check (clod tabs) before retrying."
+                  % TIMEOUT, file=sys.stderr)
+            sys.exit(3)
+        except FileNotFoundError:
+            print("clod: can't find emacsclient (set CLODHOPPER_EMACSCLIENT)", file=sys.stderr)
             sys.exit(3)
         if not os.path.exists(rep):
             print("clod: no reply from Emacs: %s" % (done.stderr.strip() or done.stdout.strip()),
@@ -102,8 +109,16 @@ def main(argv):
     s.add_argument("name")
     s.add_argument("--enter", action="store_true", help="then press Return")
 
-    for op in ("focus", "close"):
-        sub.add_parser(op).add_argument("name")
+    sub.add_parser("focus", help="select a tab").add_argument("name")
+
+    s = sub.add_parser("close", help="close a tab")
+    s.add_argument("name")
+    s.add_argument("--force", action="store_true",
+                   help="also close a running terminal or Claude Code session")
+
+    sub.add_parser("read", help="print a tab's text").add_argument("name")
+
+    sub.add_parser("selection", help="what Seamus is looking at")
 
     s = sub.add_parser("move", help="move a tab to the dock or the editor")
     s.add_argument("name")
@@ -154,8 +169,10 @@ def main(argv):
         req.update(name=a.name, focus=a.focus, enter=a.enter, text=text or None)
     elif a.op == "send":
         req.update(name=a.name, enter=a.enter, text=stdin_text())
-    elif a.op in ("focus", "close"):
+    elif a.op in ("focus", "read"):
         req.update(name=a.name)
+    elif a.op == "close":
+        req.update(name=a.name, force=a.force)
     elif a.op == "move":
         req.update(name=a.name, area=a.area, focus=a.focus)
     elif a.op == "rename":
@@ -174,6 +191,8 @@ def main(argv):
     reply.pop("ok", None)
     if a.op == "eval":
         print(reply.get("value", ""))
+    elif a.op == "read":
+        sys.stdout.write(reply.get("text", ""))
     else:
         print(json.dumps(reply, indent=2))
     return 0

@@ -27,6 +27,8 @@ git clone --recurse-submodules https://github.com/seamus-brady/clodhopper.git ~/
 | Claude Code Panel | Shows or hides Claude Code in the dock, with the session you used last. Claude Code starts in Claude's workspace (see below). |
 | New Claude Code Session | Starts another Claude Code session, as another tab in the dock. |
 | Terminal Panel | Shows or hides a terminal, in the dock. |
+| Interrupt Claude | Interrupts the Claude Code session on screen (or the last one used), like pressing Esc in it. |
+| Close Claude Session... | Closes that session, after asking. Claude Code keeps the conversation: `claude --resume` finds it. |
 | Send to Claude Code | Pastes the selected text into Claude Code, with the file and line numbers it came from, so you can ask about it. Nothing is sent until you type your question and press Return. Also in the right-click menu. |
 | Show Bench in File Explorer | Shows Claude's clones of the repos it works on (see below). |
 | Show Workspace in File Explorer | Shows Claude's rules, notes and plans. |
@@ -47,6 +49,8 @@ Claude Code works from its own folder, `~/Clod` (set `clodhopper-clod-dir` to ch
 
 The workspace's `CLAUDE.md` tells Claude how to use the bench (clone there, work on a branch, open a PR), and its `.claude/settings.json` lets Claude work in `../bench`. Without a workspace, Claude Code starts in the current project instead.
 
+Clod > **Load Claude's Tools at Start-up** turns loading those tools on or off. Starting Emacs with `CLODHOPPER_NO_TOOLS=1` skips them once, for example if one breaks start-up.
+
 Claude can also shape the editor it runs in. It reaches the running Emacs with `emacsclient`, to look around and show you things, and it keeps the Emacs tools it writes in `workspace/emacs/`. Clodhopper loads them at start-up, skipping (with a warning) any that fail.
 
 ## Scripting: the `clod` command
@@ -60,13 +64,19 @@ git diff | clod show "Changes" --diff        # show text as a read-only tab (--d
 clod terminal "Tests" -- npm test            # a terminal tab in the dock, running a command
 clod claude "Claude: docs" < prompt.txt      # another Claude Code session
 clod send NAME --enter <<< "make"            # type into a terminal tab
+clod read NAME                               # a tab's text, unsaved changes too
+clod selection                               # what you're looking at, and your selection
 clod focus|close NAME, clod move NAME dock|editor [--focus], clod rename NAME NEW
 clod dock show|hide|bottom|right
 clod message TEXT
 echo '(emacs-version)' | clod eval           # anything else, in Emacs Lisp
 ```
 
-It prints JSON, never takes focus unless given `--focus`, and refuses to close files with unsaved changes. The same operations are Lisp functions (`clodhopper-api-open` and so on) for tools. The workspace's **clodhopper** skill teaches Claude these words and commands.
+It prints JSON and never takes focus unless given `--focus`. It enforces the house rules rather than trusting the caller:
+- it never closes or overwrites unsaved work, files and Untitled buffers alike;
+- `show` only replaces views it made;
+- running terminals close only with `--force`;
+- anything that would ask you a question in Emacs fails instead of hanging. The same operations are Lisp functions (`clodhopper-api-open` and so on) for tools. The workspace's **clodhopper** skill teaches Claude these words and commands.
 
 ## Development
 

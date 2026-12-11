@@ -13,6 +13,8 @@
 ;;   clod terminal NAME [-- COMMAND]    a terminal tab in the dock
 ;;   clod claude NAME                   a new Claude Code session
 ;;   clod send NAME [--enter]           type text (stdin) into a terminal
+;;   clod read NAME                     the text of a tab
+;;   clod selection                     what Seamus is looking at
 ;;   clod focus|close NAME, clod move NAME dock|editor [--focus], clod rename NAME NEW
 ;;   clod dock show|hide|bottom|right
 ;;   clod message TEXT
@@ -22,12 +24,17 @@
 ;; reads the reply from another, so nothing needs quoting.
 ;;
 ;; Tabs are named by their buffer names, as `clod tabs' lists them.
-;; Nothing here asks a question (that would hang the caller), and
-;; nothing closes a tab with unsaved changes.
+;; The rules are enforced here, not left to the caller:
+;; - nothing asks a question: anything that would (including Lisp run
+;;   by `eval') fails instead, as a question would hang the caller;
+;; - nothing with unsaved changes is closed or overwritten, and `show'
+;;   only replaces its own views;
+;; - running terminals and sessions are only closed with :force.
 
 ;;; Code:
 
 (require 'json)
+(require 'cl-lib)
 (require 'clodhopper-terminal)
 
 (defvar-local clodhopper--view nil
@@ -35,6 +42,28 @@
 (put 'clodhopper--view 'permanent-local t)
 
 ;;; Helpers
+
+(defun clodhopper-api--no-question (&rest _)
+  (error "This would ask Seamus a question in Emacs, which would hang clod"))
+
+(defmacro clodhopper-api--without-questions (&rest body)
+  "Run BODY so that anything asking a question fails instead of waiting."
+  `(cl-letf (((symbol-function 'yes-or-no-p) #'clodhopper-api--no-question)
+             ((symbol-function 'y-or-n-p) #'clodhopper-api--no-question)
+             ((symbol-function 'read-from-minibuffer) #'clodhopper-api--no-question)
+             ((symbol-function 'read-string) #'clodhopper-api--no-question)
+             ((symbol-function 'completing-read) #'clodhopper-api--no-question)
+             ((symbol-function 'read-char-choice) #'clodhopper-api--no-question)
+             ((symbol-function 'read-multiple-choice) #'clodhopper-api--no-question)
+             ((symbol-function 'read-passwd) #'clodhopper-api--no-question))
+     ,@body))
+
+(defun clodhopper-api--unsaved-p (buffer)
+  "Non-nil if BUFFER holds unsaved work: a modified file, or a modified
+buffer Emacs would offer to save (such as Untitled)."
+  (and (buffer-modified-p buffer)
+       (or (buffer-file-name buffer)
+           (buffer-local-value 'buffer-offer-save buffer))))
 
 (defun clodhopper-api--tab (name)
   "The live buffer called NAME, or an error."
@@ -114,7 +143,10 @@ or nil if it is a tab there but not shown (see
   "Open :file in the editor, at :line if given; select it if :focus."
   (let* ((file (expand-file-name (plist-get args :file)))
          (line (plist-get args :line))
-         (buffer (find-file-noselect file))
+         (buffer (let ((large-file-warning-threshold nil)  ; no "file is large, open?"
+                       (enable-local-variables :safe)      ; no "unsafe variables?"
+                       (vc-follow-symlinks t))             ; no "follow symlink?"
+                   (find-file-noselect file t)))
          (window (clodhopper-api--show buffer (plist-get args :focus))))
     (when line
       (with-current-buffer buffer
@@ -127,14 +159,18 @@ or nil if it is a tab there but not shown (see
   "Show :text in a read-only tab called :name, replacing what it showed.
 In the dock if :dock, else the editor.  :mode is diff, markdown or text."
   (let* ((name (plist-get args :name))
-         (buffer (get-buffer-create name))
+         (existing (get-buffer name))
+         (buffer (progn
+                   ;; only replace a view made by `show'
+                   (when (and existing (not (buffer-local-value 'clodhopper--view existing)))
+                     (error "%S is already a tab that isn't one of your views: pick another name"
+                            name))
+                   (get-buffer-create name)))
          (mode (pcase (plist-get args :mode)
                  ("diff" #'diff-mode)
                  ("markdown" (if (fboundp 'markdown-mode) #'markdown-mode #'text-mode))
                  (_ #'text-mode))))
     (with-current-buffer buffer
-      (when (and (buffer-file-name) (buffer-modified-p))
-        (error "%S is a file with unsaved changes" name))
       (let ((inhibit-read-only t))
         (erase-buffer)
         (insert (or (plist-get args :text) ""))
@@ -150,7 +186,8 @@ In the dock if :dock, else the editor.  :mode is diff, markdown or text."
 (defun clodhopper-api-terminal (args)
   "Open a terminal tab called :name in the dock, in :dir, and run
 :command in it (it stays open afterwards)."
-  (let* ((dir (or (plist-get args :dir) (clodhopper--project-dir)))
+  (let* ((dir (let ((dir (or (plist-get args :dir) (clodhopper--project-dir))))
+                (if (file-directory-p dir) dir (error "No such folder: %s" dir))))
          (buffer (clodhopper--terminal 'terminal (plist-get args :name)
                                        (clodhopper--shell) (expand-file-name dir)))
          (command (plist-get args :command)))
@@ -198,14 +235,47 @@ only if :enter."
     `((name . ,(buffer-name buffer)))))
 
 (defun clodhopper-api-close (args)
-  "Close the tab :name.  Refuses a file with unsaved changes."
-  (let ((buffer (clodhopper-api--tab (plist-get args :name))))
-    (when (and (buffer-file-name buffer) (buffer-modified-p buffer))
-      (error "%S has unsaved changes: Seamus must save or close it"
+  "Close the tab :name.  Never closes unsaved work; closes a running
+terminal or Claude Code session only with :force."
+  (let* ((buffer (clodhopper-api--tab (plist-get args :name)))
+         (process (get-buffer-process buffer)))
+    (when (clodhopper-api--unsaved-p buffer)
+      (error "%S has unsaved changes: only Seamus can save or close it"
+             (plist-get args :name)))
+    (when (and process (process-live-p process) (not (plist-get args :force)))
+      (error "%S is still running: close it with --force if you mean to"
              (plist-get args :name)))
     (let ((kill-buffer-query-functions nil))
       (kill-buffer buffer))
     '((closed . t))))
+
+(defun clodhopper-api-read (args)
+  "The text of the tab :name, including unsaved changes."
+  (let ((buffer (clodhopper-api--tab (plist-get args :name))))
+    (with-current-buffer buffer
+      `((name . ,(buffer-name buffer))
+        (text . ,(buffer-substring-no-properties (point-min) (point-max)))))))
+
+(defun clodhopper-api-selection (_args)
+  "What Seamus is looking at in the editor: the tab, its file, the
+cursor's line, and the selected text if there is any."
+  (let* ((window (mousemacs-editor-window))
+         (buffer (and window (window-buffer window))))
+    (if (not buffer)
+        '((tab . nil))
+      (with-current-buffer buffer
+        (let* ((point (window-point window))
+               (mark (mark t))
+               (active (and mark-active mark (/= mark point)))
+               (start (and active (min mark point)))
+               (end (and active (max mark point))))
+          `((tab . ,(buffer-name buffer))
+            (file . ,(buffer-file-name buffer))
+            (line . ,(line-number-at-pos point))
+            ,@(when active
+                `((selection . ,(buffer-substring-no-properties start end))
+                  (start_line . ,(line-number-at-pos start))
+                  (end_line . ,(line-number-at-pos end))))))))))
 
 (defun clodhopper-api-move (args)
   "Move the tab :name to :area, \"dock\" or \"editor\".
@@ -247,11 +317,17 @@ It is selected there only if :focus."
   '((shown . t)))
 
 (defun clodhopper-api-eval (args)
-  "Evaluate the Lisp in :text; return the printed result."
-  `((value . ,(prin1-to-string
-               (eval (car (read-from-string
-                           (format "(progn %s)" (plist-get args :text))))
-                     t)))))
+  "Evaluate each Lisp form in :text, in turn; return the printed result
+of the last."
+  (let ((text (plist-get args :text))
+        (value nil))
+    (with-temp-buffer
+      (set-syntax-table emacs-lisp-mode-syntax-table) ; so ; starts a comment
+      (insert (or text ""))
+      (goto-char (point-min))
+      (while (progn (forward-comment (buffer-size)) (not (eobp)))
+        (setq value (eval (read (current-buffer)) t))))
+    `((value . ,(prin1-to-string value)))))
 
 ;;; Running requests from `clod'
 
@@ -277,7 +353,9 @@ Used by `clod'."
                (unless (and op fn (fboundp fn)
                             (not (string-match-p "--" op)))
                  (error "Unknown operation %S" op))
-               (cons '(ok . t) (funcall fn (clodhopper-api--plist data))))
+               (cons '(ok . t)
+                     (clodhopper-api--without-questions
+                      (funcall fn (clodhopper-api--plist data)))))
            (error `((ok . :json-false) (error . ,(error-message-string err)))))))
     (with-temp-file reply
       (insert (json-encode result) "\n"))

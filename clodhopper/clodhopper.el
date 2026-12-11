@@ -30,9 +30,15 @@
     ["Terminal Panel" clodhopper-terminal-toggle]
     "--"
     ["Send to Claude Code" clodhopper-send-to-claude :active (use-region-p)]
+    ["Interrupt Claude" clodhopper-interrupt-claude
+     :active (clodhopper--buffers 'claude)]
+    ["Close Claude Session..." clodhopper-close-claude-session
+     :active (clodhopper--buffers 'claude)]
     "--"
     ["Show Bench in File Explorer" clodhopper-show-bench]
-    ["Show Workspace in File Explorer" clodhopper-show-workspace]))
+    ["Show Workspace in File Explorer" clodhopper-show-workspace]
+    ["Load Claude's Tools at Start-up" clodhopper-toggle-claude-tools
+     :style toggle :selected clodhopper-load-claude-tools]))
 
 ;;; ...and in the right-click (Edit) menu
 
@@ -42,7 +48,7 @@
 
 ;;; Claude's own Emacs tools, from its workspace
 
-(clodhopper-load-tools)
+(clodhopper-load-tools t)
 
 (provide 'clodhopper)
 

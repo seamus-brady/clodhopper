@@ -130,11 +130,30 @@ bench/      Claude's clones of the repos it works on"
   "Where Claude keeps the Emacs tools it makes: workspace/emacs/."
   (file-name-as-directory (expand-file-name "emacs" (clodhopper-workspace-dir))))
 
-(defun clodhopper-load-tools ()
+(defcustom clodhopper-load-claude-tools t
+  "Non-nil to load Claude's Emacs tools (workspace/emacs/) at start-up.
+Starting Emacs with CLODHOPPER_NO_TOOLS=1 in the environment skips
+them too, e.g. if one of them breaks start-up."
+  :type 'boolean
+  :group 'clodhopper)
+
+(defun clodhopper-toggle-claude-tools ()
+  "Turn loading Claude's Emacs tools at start-up on or off (saved)."
+  (interactive)
+  (customize-save-variable 'clodhopper-load-claude-tools
+                           (not clodhopper-load-claude-tools))
+  (message "Claude's tools %s load at start-up"
+           (if clodhopper-load-claude-tools "will" "won't")))
+
+(defun clodhopper-load-tools (&optional at-startup)
   "Load Claude's Emacs tools, the .el files in `clodhopper-tools-dir'.
-A tool that fails to load is reported and skipped."
+A tool that fails to load is reported and skipped.  AT-STARTUP means
+honour `clodhopper-load-claude-tools' and CLODHOPPER_NO_TOOLS."
   (interactive)
   (let ((dir (clodhopper-tools-dir)))
+   (when (or (not at-startup)
+             (and clodhopper-load-claude-tools
+                  (not (member (getenv "CLODHOPPER_NO_TOOLS") '("1" "t" "yes")))))
     (when (file-directory-p dir)
       (dolist (file (directory-files dir t "\\.el\\'"))
         (condition-case err
@@ -143,7 +162,7 @@ A tool that fails to load is reported and skipped."
            (display-warning 'clodhopper
                             (format "Claude's tool %s didn't load: %s"
                                     (file-name-nondirectory file)
-                                    (error-message-string err)))))))))
+                                    (error-message-string err))))))))))
 
 (defun clodhopper--claude-dir ()
   "Where Claude Code starts: the workspace, or the current project
@@ -173,15 +192,34 @@ if there is no workspace."
   (expand-file-name "../bin/" (file-name-directory (or load-file-name buffer-file-name)))
   "Clodhopper's commands, such as `clod', put on terminals' PATH.")
 
+(defun clodhopper--emacsclient ()
+  "The emacsclient that came with this Emacs, or nil."
+  (seq-find #'file-executable-p
+            (list (expand-file-name "bin/emacsclient" invocation-directory)
+                  (expand-file-name "emacsclient" invocation-directory))))
+
+(defun clodhopper--ensure-server ()
+  "Make sure this Emacs runs a server for `clod' to reach.  If another
+Emacs already has the usual one, start one with a name of its own."
+  (require 'server)
+  (unless (bound-and-true-p server-process)
+    (when (server-running-p)
+      (setq server-name (format "clodhopper-%d" (emacs-pid))))
+    (server-start)))
+
 (defun clodhopper--terminal-environment ()
   "The environment for terminals: Clodhopper's commands on the PATH,
 and the address of this Emacs, so `clod' (and emacsclient) reach it."
-  (let ((env (copy-sequence process-environment)))
+  (clodhopper--ensure-server)
+  (let ((env (copy-sequence process-environment))
+        (client (clodhopper--emacsclient)))
     (setq env (cons (concat "PATH=" clodhopper-bin-dir path-separator (getenv "PATH")) env))
-    (when (and (boundp 'server-socket-dir) server-socket-dir (bound-and-true-p server-process))
+    (when (bound-and-true-p server-process)
       (setq env (cons (concat "EMACS_SOCKET_NAME="
                               (expand-file-name server-name server-socket-dir))
                       env)))
+    (when client
+      (setq env (cons (concat "CLODHOPPER_EMACSCLIENT=" client) env)))
     (cons "CLODHOPPER=1" env)))
 
 (defun clodhopper--terminal (kind name program &optional dir)
@@ -201,12 +239,18 @@ DIR defaults to the current project."
     buffer))
 
 (defun clodhopper--hide (buffer)
-  "Hide BUFFER: close the dock if it shows it, or show another tab in
-an editor window showing it."
-  (dolist (window (get-buffer-window-list buffer nil t))
-    (if (eq window (mousemacs-dock-window))
-        (mousemacs-dock-hide)
-      (switch-to-prev-buffer window))))
+  "Hide BUFFER.  In the dock, show the dock's last tab of another kind
+(output, a terminal...), or close the dock if there is none.  In an
+editor window, show another tab there."
+  (let ((kind (buffer-local-value 'clodhopper--kind buffer)))
+    (dolist (window (get-buffer-window-list buffer nil t))
+      (if (eq window (mousemacs-dock-window))
+          (let ((other (seq-find (lambda (b) (not (eq (buffer-local-value 'clodhopper--kind b) kind)))
+                                 (mousemacs--dock-buffers))))
+            (if other
+                (set-window-buffer window other)
+              (mousemacs-dock-hide)))
+        (switch-to-prev-buffer window)))))
 
 (defun clodhopper--toggle (kind make)
   "Hide the terminal of KIND on screen, or show the last one used.
@@ -286,9 +330,17 @@ to trust the folder, which it does the first time in a folder."
       (and (> (buffer-size) 0)
            (or (> (- (float-time) (or clodhopper--started 0)) 15)
                (> (- (float-time) (cdr clodhopper--last-change)) 1.0))
-           (not (save-excursion
-                  (goto-char (point-min))
-                  (search-forward "trust this folder" nil t)))))))
+           (not (clodhopper--on-screen-p "trust this folder"))))))
+
+(defun clodhopper--on-screen-p (text)
+  "Non-nil if TEXT is on the terminal's screen now: its last screenful,
+not the scrollback above it."
+  (let* ((window (get-buffer-window (current-buffer) t))
+         (rows (if window (window-body-height window) 50)))
+    (save-excursion
+      (goto-char (point-max))
+      (forward-line (- rows))
+      (search-forward text nil t))))
 
 (defun clodhopper--when-ready (buffer function tries)
   "Call FUNCTION in terminal BUFFER once its program is ready for input.
@@ -332,7 +384,32 @@ your question and press Return in Claude Code."
     (deactivate-mark)
     (pop-to-buffer buffer)
     ;; a new Claude Code takes a few seconds to start
+    (unless (clodhopper--ready-p buffer)
+      (message "Waiting for Claude Code to be ready..."))
     (clodhopper--paste buffer text clodhopper--claude-start-checks)))
+
+;;; Interrupting and closing sessions
+
+(defun clodhopper--current-session ()
+  "The Claude Code session on screen, or else the last one used."
+  (or (clodhopper--visible 'claude) (car (clodhopper--buffers 'claude))))
+
+(defun clodhopper-interrupt-claude ()
+  "Interrupt Claude Code (like pressing Esc in it)."
+  (interactive)
+  (let ((buffer (or (clodhopper--current-session)
+                    (user-error "No Claude Code session"))))
+    (with-current-buffer buffer (vterm-send-escape))))
+
+(defun clodhopper-close-claude-session ()
+  "Close the Claude Code session on screen (or the last one used).
+The conversation is kept by Claude Code: `claude --resume' finds it."
+  (interactive)
+  (let ((buffer (or (clodhopper--current-session)
+                    (user-error "No Claude Code session"))))
+    (when (y-or-n-p (format "Close the Claude Code session %s? " (buffer-name buffer)))
+      (let ((kill-buffer-query-functions nil))
+        (kill-buffer buffer)))))
 
 (provide 'clodhopper-terminal)
 

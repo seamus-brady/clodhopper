@@ -674,16 +674,178 @@ typing in the dock keeps its window, selected and showing it."
           (should (equal (string-trim (with-current-buffer output (buffer-string))) "42")))
       (kill-buffer output))))
 
+;;;; The API's rules, enforced (from the review)
+
+(defun clodhopper-test-untitled (name text)
+  "An unsaved Untitled-like buffer NAME holding TEXT."
+  (with-current-buffer (get-buffer-create name)
+    (insert text)
+    (setq buffer-offer-save t)
+    (set-buffer-modified-p t)
+    (current-buffer)))
+
+(ert-deftest clodhopper-test-api-show-only-replaces-views ()
+  "show never overwrites a tab it didn't make: Untitled work, a file,
+or a Claude session."
+  (clodhopper-test-with-api
+   (let ((notes (clodhopper-test-untitled "clod-test-notes" "precious notes")))
+     (let ((reply (clodhopper-test-api "show" :name "clod-test-notes" :text "x")))
+       (should-not (alist-get 'ok reply)))
+     (with-current-buffer notes
+       (should (equal (buffer-string) "precious notes"))
+       (should (buffer-modified-p))
+       (should-not buffer-read-only))
+     ;; its own views it does replace
+     (clodhopper-test-api "show" :name "clod-test-view" :text "a")
+     (should (alist-get 'ok (clodhopper-test-api "show" :name "clod-test-view" :text "b")))
+     (with-current-buffer notes (set-buffer-modified-p nil)))))
+
+(ert-deftest clodhopper-test-api-close-keeps-work ()
+  "close never closes unsaved Untitled work, and closes running
+terminals only with force."
+  (clodhopper-test-with-api
+   (let ((notes (clodhopper-test-untitled "clod-test-notes" "precious notes"))
+         (explicit-shell-file-name "/bin/sh"))
+     (should-not (alist-get 'ok (clodhopper-test-api "close" :name "clod-test-notes")))
+     (should (buffer-live-p notes))
+     (with-current-buffer notes (set-buffer-modified-p nil))
+     (clodhopper-test-api "terminal" :name "clod-test-term")
+     (let ((reply (clodhopper-test-api "close" :name "clod-test-term")))
+       (should-not (alist-get 'ok reply))
+       (should (string-match-p "running" (alist-get 'error reply))))
+     (should (get-buffer "clod-test-term"))
+     (should (alist-get 'ok (clodhopper-test-api "close" :name "clod-test-term" :force t)))
+     (should-not (get-buffer "clod-test-term")))))
+
+(ert-deftest clodhopper-test-api-never-asks ()
+  "Anything that would ask a question fails instead of hanging clod."
+  (let ((reply (clodhopper-test-api "eval" :text "(y-or-n-p \"Really? \")")))
+    (should-not (alist-get 'ok reply))
+    (should (string-match-p "question" (alist-get 'error reply))))
+  ;; open doesn't stop to ask about a large file
+  (clodhopper-test-with-api
+   (let ((file (make-temp-file "clod-test" nil ".txt" (make-string 5000 ?x)))
+         (large-file-warning-threshold 100))
+     (unwind-protect
+         (should (alist-get 'ok (clodhopper-test-api "open" :file file)))
+       (let ((b (get-file-buffer file))) (when b (kill-buffer b)))
+       (delete-file file)))))
+
+(ert-deftest clodhopper-test-api-eval-forms ()
+  "eval reads every form properly: comments, several forms, mistakes."
+  (should (equal (alist-get 'value (clodhopper-test-api "eval" :text "(+ 1 2) ; sum")) "3"))
+  (should (equal (alist-get 'value (clodhopper-test-api
+                                    "eval" :text "(defvar clod-test-x 1)\n(setq clod-test-x (+ clod-test-x 1))"))
+                 "2"))
+  ;; a stray paren is an error, not silently ignored code
+  (should-not (alist-get 'ok (clodhopper-test-api "eval" :text "1) (setq clod-test-x 5)")))
+  (should (equal clod-test-x 2)))
+
+(ert-deftest clodhopper-test-api-read-and-selection ()
+  (clodhopper-test-with-api
+   (let ((notes (clodhopper-test-untitled "clod-test-notes" "line one\nline two\nline three\n")))
+     (should (equal (alist-get 'text (clodhopper-test-api "read" :name "clod-test-notes"))
+                    "line one\nline two\nline three\n"))
+     ;; Seamus is looking at it, with "line two" selected
+     (switch-to-buffer notes)
+     (transient-mark-mode 1)
+     (goto-char (point-min)) (forward-line 1)
+     (set-mark (point))
+     (end-of-line)
+     (activate-mark)
+     (let ((reply (clodhopper-test-api "selection")))
+       (should (equal (alist-get 'tab reply) "clod-test-notes"))
+       (should (equal (alist-get 'selection reply) "line two"))
+       (should (equal (alist-get 'start_line reply) 2)))
+     (deactivate-mark)
+     (should-not (alist-get 'selection (clodhopper-test-api "selection")))
+     (with-current-buffer notes (set-buffer-modified-p nil)))))
+
+(ert-deftest clodhopper-test-api-terminal-bad-dir ()
+  (clodhopper-test-with-api
+   (let ((reply (clodhopper-test-api "terminal" :name "clod-test-term" :dir "/no/such/dir")))
+     (should-not (alist-get 'ok reply))
+     (should-not (get-buffer "clod-test-term")))))
+
+(ert-deftest clodhopper-test-trust-check-on-screen-only ()
+  "\"trust this folder\" far up in the session's history doesn't block
+pasting forever; only on the screen now."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat"))
+      (clodhopper-claude-code)
+      (let ((inhibit-read-only t))
+        (setq clodhopper--started (- (float-time) 60))
+        (insert "Do you trust this folder?\n")
+        (should-not (clodhopper--ready-p (current-buffer)))
+        (insert (make-string 300 ?\n) "Claude Code")
+        (should (clodhopper--ready-p (current-buffer)))))))
+
+(ert-deftest clodhopper-test-hide-keeps-other-dock-tabs ()
+  "Hiding Claude shows the dock's other tabs instead of closing the dock."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat")
+          (log (get-buffer-create "*Warnings*")))
+      (display-buffer log)
+      (clodhopper-claude-code)
+      (clodhopper-claude-code)          ; hide Claude
+      (should (mousemacs-dock-window))
+      (should (eq (window-buffer (mousemacs-dock-window)) log))
+      (kill-buffer log))))
+
+(ert-deftest clodhopper-test-interrupt-and-close-session ()
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat")
+          interrupted)
+      (clodhopper-claude-code)
+      (let ((session (current-buffer)))
+        (cl-letf (((symbol-function 'vterm-send-escape)
+                   (lambda () (setq interrupted (current-buffer)))))
+          (clodhopper-interrupt-claude))
+        (should (eq interrupted session))
+        (cl-letf (((symbol-function 'y-or-n-p) #'always))
+          (clodhopper-close-claude-session))
+        (should-not (buffer-live-p session))))))
+
+(ert-deftest clodhopper-test-tools-can-be-skipped ()
+  "Claude's tools can be kept from loading at start-up."
+  (clodhopper-test-with-clod
+   (let ((dir (clodhopper-tools-dir)))
+     (make-directory dir)
+     (with-temp-file (expand-file-name "t.el" dir)
+       (insert ";;; -*- lexical-binding: t -*-\n(defvar clodhopper-test-skip-loaded t)"))
+     (let ((process-environment (cons "CLODHOPPER_NO_TOOLS=1" process-environment)))
+       (clodhopper-load-tools t))
+     (should-not (boundp 'clodhopper-test-skip-loaded))
+     (let ((clodhopper-load-claude-tools nil))
+       (clodhopper-load-tools t))
+     (should-not (boundp 'clodhopper-test-skip-loaded))
+     (clodhopper-load-tools t)
+     (should (boundp 'clodhopper-test-skip-loaded)))))
+
+(ert-deftest clodhopper-test-terminals-reach-this-emacs ()
+  "Terminals get this Emacs's server address, and its own emacsclient."
+  (let ((env (clodhopper--terminal-environment)))
+    (should (bound-and-true-p server-process))
+    (should (member (concat "EMACS_SOCKET_NAME=" (expand-file-name server-name server-socket-dir))
+                    env))
+    (when (clodhopper--emacsclient)
+      (should (member (concat "CLODHOPPER_EMACSCLIENT=" (clodhopper--emacsclient)) env)))))
+
 ;;;; Byte compilation
 
 (ert-deftest clodhopper-test-byte-compile ()
-  "All Clodhopper files byte-compile without errors."
-  (let ((byte-compile-dest-file-function
-         (lambda (_) (make-temp-file "clodhopper-test" nil ".elc")))
-        (byte-compile-log-warning-function #'ignore))
+  "All Clodhopper files byte-compile without errors or warnings."
+  (let* ((warnings nil)
+         (byte-compile-dest-file-function
+          (lambda (_) (make-temp-file "clodhopper-test" nil ".elc")))
+         (byte-compile-log-warning-function
+          (lambda (string &rest _) (push string warnings))))
     (dolist (file (directory-files
                    (expand-file-name "clodhopper" user-emacs-directory) t "\\.el\\'"))
       (ert-info ((format "compiling %s" (file-name-nondirectory file)))
-        (should (byte-compile-file file))))))
+        (should (byte-compile-file file))))
+    ;; and without warnings
+    (ert-info ((mapconcat #'identity (reverse warnings) "\n") :prefix "warnings:\n")
+      (should-not warnings))))
 
 ;;; clodhopper-test.el ends here

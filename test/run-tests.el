@@ -51,10 +51,11 @@
       server-name (format "clodhopper-test-%d" (emacs-pid)))
 (package-initialize)
 
-(load (expand-file-name "init.el" clodhopper-test-home) nil t)
-
-;; never touch the real ~/Clod
+;; never touch the real ~/Clod (not even Claude's tools, which init loads)
+(defvar clodhopper-clod-dir)
 (setq clodhopper-clod-dir (expand-file-name "no-clod/" clodhopper-test-home))
+
+(load (expand-file-name "init.el" clodhopper-test-home) nil t)
 
 (load (expand-file-name "test/clodhopper-test.el" clodhopper-test-repo) nil t)
 
