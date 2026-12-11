@@ -46,6 +46,8 @@ Claude Code works from its own folder, `~/Clod` (set `clodhopper-clod-dir` to ch
 
 The workspace's `CLAUDE.md` tells Claude how to use the bench (clone there, work on a branch, open a PR), and its `.claude/settings.json` lets Claude work in `../bench`. Without a workspace, Claude Code starts in the current project instead.
 
+Claude can also shape the editor it runs in. It reaches the running Emacs with `emacsclient`, to look around and show you things, and it keeps the Emacs tools it writes in `workspace/emacs/`. Clodhopper loads them at start-up, skipping (with a warning) any that fail.
+
 ## Development
 
 Run the tests with `make test`. This loads the config in a sandbox (`.test-home/`, ignored by git), so your own Emacs setup is not touched. `make clean` removes the sandbox.

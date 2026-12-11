@@ -99,6 +99,25 @@ bench/      Claude's clones of the repos it works on"
 (defun clodhopper-bench-dir ()
   (file-name-as-directory (expand-file-name "bench" clodhopper-clod-dir)))
 
+(defun clodhopper-tools-dir ()
+  "Where Claude keeps the Emacs tools it makes: workspace/emacs/."
+  (file-name-as-directory (expand-file-name "emacs" (clodhopper-workspace-dir))))
+
+(defun clodhopper-load-tools ()
+  "Load Claude's Emacs tools, the .el files in `clodhopper-tools-dir'.
+A tool that fails to load is reported and skipped."
+  (interactive)
+  (let ((dir (clodhopper-tools-dir)))
+    (when (file-directory-p dir)
+      (dolist (file (directory-files dir t "\\.el\\'"))
+        (condition-case err
+            (load file nil t)
+          (error
+           (display-warning 'clodhopper
+                            (format "Claude's tool %s didn't load: %s"
+                                    (file-name-nondirectory file)
+                                    (error-message-string err)))))))))
+
 (defun clodhopper--claude-dir ()
   "Where Claude Code starts: the workspace, or the current project
 if there is no workspace."

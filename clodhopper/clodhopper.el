@@ -39,6 +39,10 @@
 (easy-menu-add-item nil '("edit")
                     ["Send to Claude Code" clodhopper-send-to-claude :active (use-region-p)])
 
+;;; Claude's own Emacs tools, from its workspace
+
+(clodhopper-load-tools)
+
 (provide 'clodhopper)
 
 ;;; clodhopper.el ends here

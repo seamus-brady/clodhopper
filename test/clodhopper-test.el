@@ -222,6 +222,23 @@ freeze Emacs on macOS when the toolbar was clicked."
   (let ((clodhopper-claude-program "no-such-claude-program"))
     (should-error (clodhopper-claude-code) :type 'user-error)))
 
+(ert-deftest clodhopper-test-load-tools ()
+  "Claude's tools load from workspace/emacs; a broken one is skipped."
+  (clodhopper-test-with-clod
+   (let ((dir (clodhopper-tools-dir))
+         warnings)
+     (make-directory dir)
+     (with-temp-file (expand-file-name "a-broken.el" dir) (insert ";;; -*- lexical-binding: t -*-\n(error \"oops\")"))
+     (with-temp-file (expand-file-name "b-good.el" dir)
+       (insert ";;; -*- lexical-binding: t -*-\n(defvar clodhopper-test-tool-loaded t)"))
+     (cl-letf (((symbol-function 'display-warning)
+                (lambda (type message &rest _)
+                  (when (eq type 'clodhopper) (push message warnings)))))
+       (clodhopper-load-tools))
+     (should (bound-and-true-p clodhopper-test-tool-loaded))
+     (should (= (length warnings) 1))
+     (should (string-match-p "a-broken.el.*oops" (car warnings))))))
+
 ;;;; Several Claude Code sessions
 
 (ert-deftest clodhopper-test-new-session ()
