@@ -169,11 +169,27 @@ if there is no workspace."
 
 ;;; Terminals
 
+(defvar clodhopper-bin-dir
+  (expand-file-name "../bin/" (file-name-directory (or load-file-name buffer-file-name)))
+  "Clodhopper's commands, such as `clod', put on terminals' PATH.")
+
+(defun clodhopper--terminal-environment ()
+  "The environment for terminals: Clodhopper's commands on the PATH,
+and the address of this Emacs, so `clod' (and emacsclient) reach it."
+  (let ((env (copy-sequence process-environment)))
+    (setq env (cons (concat "PATH=" clodhopper-bin-dir path-separator (getenv "PATH")) env))
+    (when (and (boundp 'server-socket-dir) server-socket-dir (bound-and-true-p server-process))
+      (setq env (cons (concat "EMACS_SOCKET_NAME="
+                              (expand-file-name server-name server-socket-dir))
+                      env)))
+    (cons "CLODHOPPER=1" env)))
+
 (defun clodhopper--terminal (kind name program &optional dir)
   "Start PROGRAM in a terminal of KIND called NAME, in DIR.
 DIR defaults to the current project."
   (let ((dir (or dir (clodhopper--project-dir)))
         (vterm-shell program)
+        (process-environment (clodhopper--terminal-environment))
         (buffer (generate-new-buffer name)))
     (with-current-buffer buffer
       (setq default-directory (file-name-as-directory dir))
@@ -273,6 +289,18 @@ to trust the folder, which it does the first time in a folder."
            (not (save-excursion
                   (goto-char (point-min))
                   (search-forward "trust this folder" nil t)))))))
+
+(defun clodhopper--when-ready (buffer function tries)
+  "Call FUNCTION in terminal BUFFER once its program is ready for input.
+Check up to TRIES more times (5 a second); return nil if it never is."
+  (when (and (buffer-live-p buffer)
+             (process-live-p (get-buffer-process buffer)))
+    (cond
+     ((clodhopper--ready-p buffer)
+      (with-current-buffer buffer (funcall function))
+      t)
+     ((> tries 0)
+      (run-at-time 0.2 nil #'clodhopper--when-ready buffer function (1- tries))))))
 
 (defun clodhopper--paste (buffer text tries)
   "Paste TEXT into the terminal in BUFFER once the program is ready.

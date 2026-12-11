@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""clod: script the Clodhopper editor from a terminal.
+
+Run it in a Clodhopper terminal (Claude Code's included). It talks to
+the running Emacs through emacsclient, passing the request as a JSON
+file so nothing needs quoting, and prints the reply as JSON.
+
+  clod tabs                                  list the tabs, by area
+  clod open FILE[:LINE] [--focus]            open a file in the editor
+  clod show NAME [--dock] [--diff|--markdown] [--focus] < text
+                                             show text as a read-only tab
+  clod terminal NAME [--dir DIR] [--focus] [-- COMMAND...]
+                                             a terminal tab in the dock
+  clod claude NAME [--enter] [--focus] [< prompt]
+                                             a new Claude Code session
+  clod send NAME [--enter] < text            type text into a terminal tab
+  clod focus NAME | clod close NAME          select or close a tab
+  clod move NAME dock|editor                 move a tab to the other area
+  clod rename NAME NEW                       rename a tab
+  clod dock show|hide|bottom|right           open, close or move the dock
+  clod message TEXT                          a message at the bottom of Emacs
+  clod eval < lisp                           run Emacs Lisp, print the result
+
+Exit status: 0 ok, 1 the editor refused (the reason is printed),
+2 bad arguments, 3 Emacs didn't answer (it may be busy or frozen).
+"""
+
+import argparse
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+TIMEOUT = float(os.environ.get("CLOD_TIMEOUT", "10"))
+
+
+def emacsclient():
+    return os.environ.get("CLODHOPPER_EMACSCLIENT") or shutil.which("emacsclient") or "emacsclient"
+
+
+def call(request):
+    """Send REQUEST (a dict) to Emacs; return the reply (a dict)."""
+    with tempfile.TemporaryDirectory(prefix="clod-") as tmp:
+        req = os.path.join(tmp, "request.json")
+        rep = os.path.join(tmp, "reply.json")
+        with open(req, "w", encoding="utf-8") as f:
+            json.dump(request, f)
+        lisp = "(clodhopper-api-run %s %s)" % (json.dumps(req), json.dumps(rep))
+        try:
+            done = subprocess.run([emacsclient(), "--eval", lisp],
+                                  capture_output=True, text=True, timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            print("clod: Emacs didn't answer in %gs: it may be busy or frozen" % TIMEOUT,
+                  file=sys.stderr)
+            sys.exit(3)
+        if not os.path.exists(rep):
+            print("clod: no reply from Emacs: %s" % (done.stderr.strip() or done.stdout.strip()),
+                  file=sys.stderr)
+            sys.exit(3)
+        with open(rep, encoding="utf-8") as f:
+            return json.load(f)
+
+
+def stdin_text():
+    return "" if sys.stdin.isatty() else sys.stdin.read()
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="clod", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="op", required=True)
+
+    sub.add_parser("tabs", help="list the tabs, by area")
+
+    s = sub.add_parser("open", help="open a file in the editor")
+    s.add_argument("file", help="FILE or FILE:LINE")
+    s.add_argument("--line", type=int)
+    s.add_argument("--focus", action="store_true")
+
+    s = sub.add_parser("show", help="show text (stdin) as a read-only tab")
+    s.add_argument("name")
+    s.add_argument("--dock", action="store_true", help="in the dock, not the editor")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--diff", dest="mode", action="store_const", const="diff")
+    g.add_argument("--markdown", dest="mode", action="store_const", const="markdown")
+    s.add_argument("--focus", action="store_true")
+
+    s = sub.add_parser("terminal", help="a terminal tab in the dock")
+    s.add_argument("name")
+    s.add_argument("--dir")
+    s.add_argument("--focus", action="store_true")
+
+    s = sub.add_parser("claude", help="a new Claude Code session")
+    s.add_argument("name")
+    s.add_argument("--enter", action="store_true", help="send the prompt (stdin), not just paste it")
+    s.add_argument("--focus", action="store_true")
+
+    s = sub.add_parser("send", help="type text (stdin) into a terminal tab")
+    s.add_argument("name")
+    s.add_argument("--enter", action="store_true", help="then press Return")
+
+    for op in ("focus", "close"):
+        sub.add_parser(op).add_argument("name")
+
+    s = sub.add_parser("move", help="move a tab to the dock or the editor")
+    s.add_argument("name")
+    s.add_argument("area", choices=["dock", "editor"])
+
+    s = sub.add_parser("rename", help="rename a tab")
+    s.add_argument("name")
+    s.add_argument("new")
+
+    s = sub.add_parser("dock", help="open, close or move the dock")
+    s.add_argument("action", choices=["show", "hide", "bottom", "right"])
+
+    s = sub.add_parser("message", help="a message at the bottom of Emacs")
+    s.add_argument("text", nargs="+")
+
+    sub.add_parser("eval", help="run Emacs Lisp (stdin), print the result")
+
+    # `clod terminal NAME [options] -- COMMAND...`: the command is
+    # everything after --, kept apart from clod's own options
+    command = []
+    if argv[:1] == ["terminal"] and "--" in argv:
+        i = argv.index("--")
+        argv, command = argv[:i], argv[i + 1:]
+
+    a = p.parse_args(argv)
+    req = {"op": a.op}
+
+    if a.op == "open":
+        path, line = a.file, a.line
+        if line is None and ":" in path:
+            head, _, tail = path.rpartition(":")
+            if tail.isdigit():
+                path, line = head, int(tail)
+        req.update(file=os.path.abspath(path), line=line, focus=a.focus)
+    elif a.op == "show":
+        req.update(name=a.name, dock=a.dock, mode=a.mode or "text",
+                   focus=a.focus, text=stdin_text())
+    elif a.op == "terminal":
+        cmd = command
+        req.update(name=a.name, dir=os.path.abspath(a.dir) if a.dir else os.getcwd(),
+                   focus=a.focus,
+                   # one argument is a shell command line as it is;
+                   # several are quoted, like a normal command
+                   command=(cmd[0] if len(cmd) == 1 else shlex.join(cmd)) if cmd else None)
+    elif a.op == "claude":
+        text = stdin_text()
+        req.update(name=a.name, focus=a.focus, enter=a.enter, text=text or None)
+    elif a.op == "send":
+        req.update(name=a.name, enter=a.enter, text=stdin_text())
+    elif a.op in ("focus", "close"):
+        req.update(name=a.name)
+    elif a.op == "move":
+        req.update(name=a.name, area=a.area)
+    elif a.op == "rename":
+        req.update(name=a.name, new=a.new)
+    elif a.op == "dock":
+        req.update(action=a.action)
+    elif a.op == "message":
+        req.update(text=" ".join(a.text))
+    elif a.op == "eval":
+        req.update(text=stdin_text())
+
+    reply = call(req)
+    if not reply.get("ok"):
+        print("clod: %s" % reply.get("error", "failed"), file=sys.stderr)
+        return 1
+    reply.pop("ok", None)
+    if a.op == "eval":
+        print(reply.get("value", ""))
+    else:
+        print(json.dumps(reply, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

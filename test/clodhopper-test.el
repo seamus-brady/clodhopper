@@ -483,6 +483,168 @@ waits; if it never gets an answer, the selection is copied instead."
   (with-temp-buffer
     (should-error (clodhopper-send-to-claude) :type 'user-error)))
 
+;;;; Scripting: clodhopper-api and the clod command
+
+(defun clodhopper-test-api (op &rest args)
+  "Run operation OP with ARGS (a plist) through `clodhopper-api-run',
+as `clod' does; return the reply as an alist."
+  (let ((request (make-temp-file "clod-req" nil ".json"))
+        (reply (make-temp-file "clod-rep" nil ".json")))
+    (unwind-protect
+        (progn
+          (with-temp-file request
+            (insert (json-encode
+                     (cons (cons 'op op)
+                           (cl-loop for (k v) on args by #'cddr
+                                    collect (cons (intern (substring (symbol-name k) 1)) v))))))
+          (clodhopper-api-run request reply)
+          (let ((json-object-type 'alist) (json-array-type 'list) (json-false nil))
+            (json-read-file reply)))
+      (delete-file request)
+      (delete-file reply))))
+
+(defmacro clodhopper-test-with-api (&rest body)
+  "Run BODY in a one-window frame; afterwards kill the tabs it made
+(named \"clod-test...\") and close the dock."
+  `(clodhopper-test-with-panel "clod-test"
+     (unwind-protect (progn ,@body)
+       (dolist (b (buffer-list))
+         (when (string-prefix-p "clod-test" (buffer-name b))
+           (with-current-buffer b (set-buffer-modified-p nil))
+           (let ((kill-buffer-query-functions nil)) (kill-buffer b)))))))
+
+(ert-deftest clodhopper-test-api-show ()
+  "show puts text in a read-only tab, in the editor or the dock."
+  (clodhopper-test-with-api
+   (let ((file-window (selected-window)))
+     (should (equal (alist-get 'ok (clodhopper-test-api "show" :name "clod-test-notes"
+                                                        :text "hello" :mode "markdown"))
+                    t))
+     (with-current-buffer "clod-test-notes"
+       (should buffer-read-only)
+       (should (equal (buffer-string) "hello")))
+     (should (eq (window-buffer file-window) (get-buffer "clod-test-notes")))
+     (should (eq (selected-window) file-window))   ; no focus asked for
+     ;; again: replaces the text
+     (clodhopper-test-api "show" :name "clod-test-notes" :text "bye")
+     (with-current-buffer "clod-test-notes" (should (equal (buffer-string) "bye")))
+     ;; a diff, in the dock
+     (clodhopper-test-api "show" :name "clod-test-diff" :text "--- a\n+++ b\n" :mode "diff" :dock t)
+     (should (eq (window-buffer (mousemacs-dock-window)) (get-buffer "clod-test-diff")))
+     (with-current-buffer "clod-test-diff" (should (derived-mode-p 'diff-mode))))))
+
+(ert-deftest clodhopper-test-api-open ()
+  (clodhopper-test-with-api
+   (let ((file (make-temp-file "clod-test" nil ".txt" "one\ntwo\nthree\n"))
+         (file-window (selected-window)))
+     (unwind-protect
+         (let ((reply (clodhopper-test-api "open" :file file :line 3)))
+           (should (equal (alist-get 'ok reply) t))
+           (let ((buffer (get-file-buffer file)))
+             (should (eq (window-buffer file-window) buffer))
+             (with-current-buffer buffer
+               (should (= (line-number-at-pos (window-point file-window)) 3)))))
+       (delete-file file)))))
+
+(ert-deftest clodhopper-test-api-tabs ()
+  (clodhopper-test-with-api
+   (clodhopper-test-api "show" :name "clod-test-view" :text "x")
+   (clodhopper-test-api "show" :name "clod-test-out" :text "x" :dock t)
+   (let* ((reply (clodhopper-test-api "tabs"))
+          (names (lambda (area) (mapcar (lambda (tab) (alist-get 'name tab))
+                                        (alist-get area reply)))))
+     (should (member "clod-test-view" (funcall names 'editor)))
+     (should (member "clod-test-out" (funcall names 'dock)))
+     (should-not (member "clod-test-out" (funcall names 'editor)))
+     (should (equal (alist-get 'dock_open reply) t))
+     (should (equal (alist-get 'kind (seq-find (lambda (tab) (equal (alist-get 'name tab) "clod-test-view"))
+                                               (alist-get 'editor reply)))
+                    "view")))))
+
+(ert-deftest clodhopper-test-api-terminal ()
+  "terminal opens a dock tab and runs a command in it, leaving it open."
+  (clodhopper-test-with-api
+   (let ((explicit-shell-file-name "/bin/sh")
+         (clodhopper--claude-start-checks 50))
+     (clodhopper-test-api "terminal" :name "clod-test-term" :command "echo clod-$((40+2))")
+     (let ((buffer (get-buffer "clod-test-term"))
+           (deadline (+ (float-time) 8)))
+       (should (eq (window-buffer (mousemacs-dock-window)) buffer))
+       (should (eq (buffer-local-value 'clodhopper--kind buffer) 'terminal))
+       (while (and (< (float-time) deadline)
+                   (not (string-match-p "clod-42" (with-current-buffer buffer (buffer-string)))))
+         (accept-process-output nil 0.1))
+       (should (string-match-p "clod-42" (with-current-buffer buffer (buffer-string))))
+       (should (process-live-p (get-buffer-process buffer)))))))
+
+(ert-deftest clodhopper-test-api-tab-actions ()
+  "rename, move, focus and close; close refuses unsaved files."
+  (clodhopper-test-with-api
+   (let ((file-window (selected-window)))
+     (clodhopper-test-api "show" :name "clod-test-a" :text "x")
+     (should (equal (alist-get 'name (clodhopper-test-api "rename" :name "clod-test-a" :new "clod-test-b"))
+                    "clod-test-b"))
+     (clodhopper-test-api "move" :name "clod-test-b" :area "dock")
+     (should (eq (window-buffer (mousemacs-dock-window)) (get-buffer "clod-test-b")))
+     (clodhopper-test-api "focus" :name "clod-test-b")
+     (should (eq (selected-window) (mousemacs-dock-window)))
+     (clodhopper-test-api "close" :name "clod-test-b")
+     (should-not (get-buffer "clod-test-b"))
+     ;; a file with unsaved changes is never closed
+     (let ((buffer (get-buffer-create "clod-test-unsaved")))
+       (with-current-buffer buffer
+         (setq buffer-file-name (expand-file-name "clod-test-unsaved" temporary-file-directory))
+         (insert "work")
+         (set-buffer-modified-p t))
+       (let ((reply (clodhopper-test-api "close" :name "clod-test-unsaved")))
+         (should-not (alist-get 'ok reply))
+         (should (string-match-p "unsaved" (alist-get 'error reply))))
+       (should (buffer-live-p buffer))
+       (with-current-buffer buffer (setq buffer-file-name nil)))
+     ;; unknown tabs and operations are refused, not errors in Emacs
+     (should-not (alist-get 'ok (clodhopper-test-api "focus" :name "clod-test-nope")))
+     (should-not (alist-get 'ok (clodhopper-test-api "frobnicate")))
+     (should-not (alist-get 'ok (clodhopper-test-api "-run"))))))
+
+(ert-deftest clodhopper-test-api-dock-and-eval ()
+  (clodhopper-test-with-api
+   (clodhopper-test-api "show" :name "clod-test-out" :text "x" :dock t)
+   (clodhopper-test-api "dock" :action "hide")
+   (should-not (mousemacs-dock-window))
+   (clodhopper-test-api "dock" :action "show")
+   (should (mousemacs-dock-window))
+   (should (equal (alist-get 'value (clodhopper-test-api "eval" :text "(+ 1 2)")) "3"))))
+
+(ert-deftest clodhopper-test-terminals-know-clod ()
+  "Terminals have clod on their PATH, and the address of this Emacs."
+  (let ((env (clodhopper--terminal-environment)))
+    (should (string-prefix-p (concat "PATH=" clodhopper-bin-dir)
+                             (seq-find (lambda (v) (string-prefix-p "PATH=" v)) env)))
+    (should (file-executable-p (expand-file-name "clod" clodhopper-bin-dir)))
+    (should (member "CLODHOPPER=1" env))))
+
+(ert-deftest clodhopper-test-clod-command ()
+  "The clod command talks to this Emacs through emacsclient."
+  (unless (bound-and-true-p server-process) (server-start))
+  (let* ((process-environment
+          (cons (concat "EMACS_SOCKET_NAME=" (expand-file-name server-name server-socket-dir))
+                process-environment))
+         (output (generate-new-buffer " clod-output"))
+         (proc (make-process :name "clod" :buffer output
+                             :command (list (expand-file-name "clod" clodhopper-bin-dir)
+                                            "eval")
+                             :connection-type 'pipe :sentinel #'ignore)))
+    (unwind-protect
+        (progn
+          (process-send-string proc "(+ 40 2)")
+          (process-send-eof proc)
+          (let ((deadline (+ (float-time) 15)))
+            (while (and (process-live-p proc) (< (float-time) deadline))
+              (accept-process-output proc 0.1)))
+          (should (eq (process-exit-status proc) 0))
+          (should (equal (string-trim (with-current-buffer output (buffer-string))) "42")))
+      (kill-buffer output))))
+
 ;;;; Byte compilation
 
 (ert-deftest clodhopper-test-byte-compile ()

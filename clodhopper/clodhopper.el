@@ -18,6 +18,7 @@
 (setq native-comp-async-report-warnings-errors 'silent)
 
 (require 'clodhopper-terminal)
+(require 'clodhopper-api)
 
 ;;; The Clod menu, in the menu bar
 

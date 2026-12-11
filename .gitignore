@@ -13,3 +13,4 @@
 
 # Test sandbox
 /.test-home/
+__pycache__/

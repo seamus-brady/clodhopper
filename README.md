@@ -49,6 +49,25 @@ The workspace's `CLAUDE.md` tells Claude how to use the bench (clone there, work
 
 Claude can also shape the editor it runs in. It reaches the running Emacs with `emacsclient`, to look around and show you things, and it keeps the Emacs tools it writes in `workspace/emacs/`. Clodhopper loads them at start-up, skipping (with a warning) any that fail.
 
+## Scripting: the `clod` command
+
+Clodhopper's terminals have a `clod` command for scripting the editor. Claude Code uses it to show you things; you can too.
+
+```
+clod tabs                                    # what's open, in the editor and the dock
+clod open src/app.py:42                      # open a file at a line
+git diff | clod show "Changes" --diff        # show text as a read-only tab (--dock for the dock)
+clod terminal "Tests" -- npm test            # a terminal tab in the dock, running a command
+clod claude "Claude: docs" < prompt.txt      # another Claude Code session
+clod send NAME --enter <<< "make"            # type into a terminal tab
+clod focus|close NAME, clod move NAME dock|editor, clod rename NAME NEW
+clod dock show|hide|bottom|right
+clod message TEXT
+echo '(emacs-version)' | clod eval           # anything else, in Emacs Lisp
+```
+
+It prints JSON, never takes focus unless given `--focus`, and refuses to close files with unsaved changes. The same operations are Lisp functions (`clodhopper-api-open` and so on) for tools. The workspace's **clodhopper** skill teaches Claude these words and commands.
+
 ## Development
 
 Run the tests with `make test`. This loads the config in a sandbox (`.test-home/`, ignored by git), so your own Emacs setup is not touched. `make clean` removes the sandbox.
