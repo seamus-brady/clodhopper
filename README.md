@@ -28,6 +28,7 @@ Mousemacs is the base layer: Clodhopper loads it as a git submodule, so everythi
 | Claude Code Panel | Shows or hides Claude Code in the dock, with the session you used last. Claude Code starts in Claude's workspace (see below). |
 | New Claude Code Session | Starts another Claude Code session, as another tab in the dock. |
 | Terminal Panel | Shows or hides a terminal, in the dock. |
+| Paste Image to Claude | Pastes the image on the clipboard (e.g. a screenshot) into Claude Code: it's saved on the bench and its path pasted in. Also in the right-click menu. |
 | Interrupt Claude | Interrupts the Claude Code session on screen (or the last one used), like pressing Esc in it. |
 | Close Claude Session... | Closes that session, after asking. Claude Code keeps the conversation: `claude --resume` finds it. |
 | Send to Claude Code | Pastes the selected text into Claude Code, with the file and line numbers it came from, so you can ask about it. Nothing is sent until you type your question and press Return. Also in the right-click menu. |
@@ -49,6 +50,8 @@ Claude Code works from its own folder, `~/Clod` (set `clodhopper-clod-dir` to ch
 ```
 
 The workspace's `CLAUDE.md` tells Claude how to use the bench (clone there, work on a branch, open a PR), and its `.claude/settings.json` lets Claude work in `../bench`. Without a workspace, Claude Code starts in the current project instead.
+
+**Needs you.** A Claude Code tab gets a **●** when its session needs you (a permission question, or waiting for input) or has finished, while you're looking at something else; it goes when you look at the tab. **Sessions come back.** The sessions open when Emacs closes are reopened at the next start (`claude --resume`), as dock tabs with their names; Clod > **Reopen Claude Sessions at Start-up** turns that off. Both work through Claude Code's hooks, set in the workspace's `.claude/settings.json` (and the setup command's starter workspace): each runs `clod hook`, which tells Emacs which tab it is and what happened.
 
 Clod > **Load Claude's Tools at Start-up** turns loading those tools on or off. Starting Emacs with `CLODHOPPER_NO_TOOLS=1` skips them once, for example if one breaks start-up.
 

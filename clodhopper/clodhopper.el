@@ -19,6 +19,7 @@
 
 (require 'clodhopper-terminal)
 (require 'clodhopper-api)
+(require 'clodhopper-sessions)
 
 ;;; The Clod menu, in the menu bar
 
@@ -30,6 +31,7 @@
     ["Terminal Panel" clodhopper-terminal-toggle]
     "--"
     ["Send to Claude Code" clodhopper-send-to-claude :active (use-region-p)]
+    ["Paste Image to Claude" clodhopper-paste-image]
     ["Interrupt Claude" clodhopper-interrupt-claude
      :active (clodhopper--buffers 'claude)]
     ["Close Claude Session..." clodhopper-close-claude-session
@@ -38,13 +40,17 @@
     ["Show Bench in File Explorer" clodhopper-show-bench]
     ["Show Workspace in File Explorer" clodhopper-show-workspace]
     ["Load Claude's Tools at Start-up" clodhopper-toggle-claude-tools
-     :style toggle :selected clodhopper-load-claude-tools]))
+     :style toggle :selected clodhopper-load-claude-tools]
+    ["Reopen Claude Sessions at Start-up" clodhopper-toggle-reopen-sessions
+     :style toggle :selected clodhopper-reopen-sessions]))
 
 ;;; ...and in the right-click (Edit) menu
 
 (easy-menu-add-item nil '("edit") ["---" nil])
 (easy-menu-add-item nil '("edit")
                     ["Send to Claude Code" clodhopper-send-to-claude :active (use-region-p)])
+(easy-menu-add-item nil '("edit")
+                    ["Paste Image to Claude" clodhopper-paste-image])
 
 ;;; Claude's own Emacs tools, from its workspace
 

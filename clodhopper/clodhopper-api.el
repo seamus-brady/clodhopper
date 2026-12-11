@@ -36,6 +36,7 @@
 (require 'json)
 (require 'cl-lib)
 (require 'clodhopper-terminal)
+(require 'clodhopper-sessions)
 
 (defvar-local clodhopper--view nil
   "Non-nil in tabs made by `clodhopper-api-show'.")
@@ -328,6 +329,14 @@ of the last."
       (while (progn (forward-comment (buffer-size)) (not (eobp)))
         (setq value (eval (read (current-buffer)) t))))
     `((value . ,(prin1-to-string value)))))
+
+(defun clodhopper-api-hook (args)
+  "Claude Code reached hook :event in the terminal :session (its
+CLODHOPPER_SESSION), with Claude's session id :claude_id.  Used by
+`clod hook', which Claude Code's hooks run."
+  (clodhopper-session-event (plist-get args :session) (plist-get args :event)
+                            (plist-get args :claude_id))
+  '((handled . t)))
 
 ;;; Running requests from `clod'
 

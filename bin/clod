@@ -23,6 +23,8 @@ file so nothing needs quoting, and prints the reply as JSON.
   clod dock show|hide|bottom|right           open, close or move the dock
   clod message TEXT                          a message at the bottom of Emacs
   clod eval < lisp                           run Emacs Lisp, print the result
+  clod hook EVENT < hook-json                for Claude Code's hooks (see the
+                                             workspace's .claude/settings.json)
 
 Exit status: 0 ok, 1 the editor refused (the reason is printed),
 2 bad arguments, 3 Emacs didn't answer (it may be busy or frozen).
@@ -69,6 +71,26 @@ def call(request):
             sys.exit(3)
         with open(rep, encoding="utf-8") as f:
             return json.load(f)
+
+
+def hook(args):
+    """Tell Emacs which tab this Claude Code session is, and what just
+    happened in it.  Does nothing outside a Clodhopper terminal."""
+    global TIMEOUT
+    session = os.environ.get("CLODHOPPER_SESSION")
+    if not session or not args:
+        return 0
+    try:
+        data = json.loads(sys.stdin.read() or "{}")
+    except (ValueError, OSError):
+        data = {}
+    TIMEOUT = 2
+    try:
+        call({"op": "hook", "event": args[0], "session": session,
+              "claude_id": data.get("session_id")})
+    except SystemExit:
+        pass
+    return 0
 
 
 def stdin_text():
@@ -136,6 +158,14 @@ def main(argv):
     s.add_argument("text", nargs="+")
 
     sub.add_parser("eval", help="run Emacs Lisp (stdin), print the result")
+
+    s = sub.add_parser("hook", help="for Claude Code's hooks: report EVENT")
+    s.add_argument("event")
+
+    # `clod hook EVENT`, run by Claude Code's hooks: quick, silent, and
+    # never a failure, so it can't hold up or upset Claude Code
+    if argv[:1] == ["hook"]:
+        return hook(argv[1:])
 
     # `clod terminal NAME [options] -- COMMAND...`: the command is
     # everything after --, kept apart from clod's own options

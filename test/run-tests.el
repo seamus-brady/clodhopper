@@ -51,7 +51,10 @@
       server-name (format "clodhopper-test-%d" (emacs-pid)))
 (package-initialize)
 
-;; never touch the real ~/Clod (not even Claude's tools, which init loads)
+;; never touch the real ~/Clod (not even Claude's tools, which init loads),
+;; and never reopen saved Claude Code sessions
+(defvar clodhopper-reopen-sessions)
+(setq clodhopper-reopen-sessions nil)
 (defvar clodhopper-clod-dir)
 (setq clodhopper-clod-dir (expand-file-name "no-clod/" clodhopper-test-home))
 

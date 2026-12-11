@@ -1,6 +1,8 @@
 {
   "permissions": {
-    "additionalDirectories": ["../bench/"],
+    "additionalDirectories": [
+      "../bench/"
+    ],
     "allow": [
       "Bash(clod tabs:*)",
       "Bash(clod selection:*)",
@@ -14,6 +16,48 @@
       "Bash(clod eval:*)",
       "Bash(~/.emacs.d/bin/clod eval:*)",
       "Bash(emacsclient:*)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v clod >/dev/null && clod hook SessionStart || true"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v clod >/dev/null && clod hook UserPromptSubmit || true"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v clod >/dev/null && clod hook Notification || true"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v clod >/dev/null && clod hook Stop || true"
+          }
+        ]
+      }
     ]
   }
 }

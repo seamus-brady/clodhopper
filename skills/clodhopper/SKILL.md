@@ -26,7 +26,7 @@ Use these words with Seamus. They are also what the commands mean.
 | **dock** | One window at the bottom (or right). Terminals, Claude Code sessions and output (warnings, logs, results), as tabs. It opens when something goes in it. |
 | **tab** | One buffer. Each area shows only its own tabs. A tab's name is its buffer name. |
 | **file explorer** | The folder tree on the left. |
-| **session** | A Claude Code tab in the dock. You are one. Seamus names them by renaming the tab. |
+| **session** | A Claude Code tab in the dock. You are one. Seamus names them by renaming the tab. A tab shows **●** when its session needs Seamus or has finished; sessions are reopened when Emacs restarts. |
 | **terminal** | A shell tab in the dock. |
 | **view** | A read-only tab you made with `clod show`. |
 | **Clod menu** | Clodhopper's menu: Claude Code Panel, Terminal Panel, Send to Claude Code, and others. |
@@ -57,6 +57,10 @@ clod dock show|hide|bottom|right
 clod message "Done: 3 files changed"         # a message at the bottom of Emacs
 echo '(buffer-list)' | clod eval             # anything else: Emacs Lisp
 ```
+
+`clod hook EVENT` is for Claude Code's hooks (the workspace's settings run
+it), not for you to call. Images Seamus pastes in arrive as file paths on the
+bench (`~/Clod/bench/images/`): read them with the Read tool.
 
 Exit codes: 0 ok, 1 refused (the reason is printed), 2 bad arguments, 3 Emacs
 didn't answer (it may be busy or frozen). After a 3, Emacs may still carry out

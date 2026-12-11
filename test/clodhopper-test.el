@@ -831,6 +831,104 @@ pasting forever; only on the screen now."
     (when (clodhopper--emacsclient)
       (should (member (concat "CLODHOPPER_EMACSCLIENT=" (clodhopper--emacsclient)) env)))))
 
+;;;; Sessions: markers, reopening, images
+
+(ert-deftest clodhopper-test-attention-marker ()
+  "A session that needs you while you look elsewhere gets a marker on
+its tab, until you look at it."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat")
+          (clodhopper-sessions-file (make-temp-file "clod-sessions" nil ".eld"))
+          (file-window (selected-window)))
+      (clodhopper-claude-code)
+      (let ((session (current-buffer))
+            (id (buffer-local-value 'clodhopper--id (current-buffer))))
+        (should id)
+        (select-window file-window)            ; looking elsewhere
+        (clodhopper-test-api "hook" :session id :event "Notification" :claude_id "abc-123")
+        (should (eq (buffer-local-value 'clodhopper--attention session) 'waiting))
+        (should (equal (buffer-local-value 'clodhopper--claude-id session) "abc-123"))
+        (should (string-match-p "●" (mousemacs-tab-name session)))
+        ;; a new prompt clears it
+        (clodhopper-session-event id "UserPromptSubmit")
+        (should-not (buffer-local-value 'clodhopper--attention session))
+        ;; finished: marked; looking at it clears it
+        (clodhopper-session-event id "Stop")
+        (should (eq (buffer-local-value 'clodhopper--attention session) 'done))
+        (select-window (get-buffer-window session))
+        (clodhopper--clear-attention)
+        (should-not (buffer-local-value 'clodhopper--attention session))
+        (should-not (string-match-p "●" (mousemacs-tab-name session)))
+        ;; no marker if you're already looking at it
+        (clodhopper-session-event id "Stop")
+        (should-not (buffer-local-value 'clodhopper--attention session)))
+      (delete-file clodhopper-sessions-file))))
+
+(ert-deftest clodhopper-test-sessions-remembered-and-reopened ()
+  "Open sessions are remembered, and reopened (claude --resume) as dock
+tabs with their names, without opening the dock."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat")
+          (clodhopper-sessions-file (make-temp-file "clod-sessions" nil ".eld")))
+      (clodhopper-claude-code)
+      (rename-buffer "Claude: web")
+      (clodhopper-session-event clodhopper--id "SessionStart" "id-web")
+      ;; not remembered until it has a conversation (nothing to resume)
+      (should-not (clodhopper--saved-sessions))
+      (clodhopper-session-event clodhopper--id "UserPromptSubmit" "id-web")
+      (let ((saved (clodhopper--saved-sessions)))
+        (should (equal (mapcar (lambda (s) (plist-get s :name)) saved) '("Claude: web")))
+        (should (equal (plist-get (car saved) :id) "id-web")))
+      ;; Emacs restarts: no sessions open, then they're reopened
+      (let ((kill-buffer-query-functions nil))
+        (kill-buffer "Claude: web"))
+      (with-temp-file clodhopper-sessions-file
+        (prin1 '((:name "Claude: web" :id "id-web" :dir "/tmp/")
+                 (:name "Claude: bad" :id "x; rm -rf ~" :dir "/tmp/"))
+               (current-buffer)))
+      (when (mousemacs-dock-window) (mousemacs-dock-hide))
+      (let (started)
+        (cl-letf (((symbol-function 'clodhopper--terminal)
+                   (lambda (kind name program &optional dir)
+                     (push (list kind name program dir) started)
+                     (with-current-buffer (generate-new-buffer name)
+                       (setq clodhopper--kind kind
+                             mousemacs-buffer-area 'dock) ; as the real one does
+                       (current-buffer)))))
+          (clodhopper-reopen-sessions))
+        ;; only the safe id; the odd one is skipped
+        (should (equal started '((claude "Claude: web" "/bin/cat --resume id-web" "/tmp/"))))
+        (should-not (mousemacs-dock-window))
+        (should (memq (get-buffer "Claude: web") (mousemacs--dock-buffers)))
+        (kill-buffer "Claude: web"))
+      (delete-file clodhopper-sessions-file))))
+
+(ert-deftest clodhopper-test-clod-hook-is-quiet-outside-clodhopper ()
+  "clod hook does nothing, silently and successfully, outside a
+Clodhopper terminal, so Claude Code's hooks never fail."
+  (let ((process-environment (cons "CLODHOPPER_SESSION" process-environment)))
+    (with-temp-buffer
+      (should (eq 0 (call-process (expand-file-name "clod" clodhopper-bin-dir)
+                                  nil t nil "hook" "Stop")))
+      (should (equal (buffer-string) "")))))
+
+(ert-deftest clodhopper-test-paste-image ()
+  "Paste Image to Claude saves the clipboard image and pastes its path."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (clodhopper-test-with-clod
+     (let ((clodhopper-claude-program "/bin/cat")
+           pasted)
+       (cl-letf (((symbol-function 'clodhopper--save-clipboard-image)
+                  (lambda (file) (with-temp-file file (insert "PNG")) t))
+                 ((symbol-function 'clodhopper--paste)
+                  (lambda (_buffer text &rest _) (setq pasted text))))
+         (clodhopper-paste-image))
+       (should (string-match-p "/bench/images/clipboard-.*\\.png $" pasted))
+       (should (file-exists-p (string-trim pasted)))
+       ;; nothing on the clipboard: a clear message
+       (cl-letf (((symbol-function 'clodhopper--save-clipboard-image) #'ignore))
+         (should-error (clodhopper-paste-image) :type 'user-error))))))
+
 ;;;; Setting up a new machine
 
 (ert-deftest clodhopper-test-setup ()

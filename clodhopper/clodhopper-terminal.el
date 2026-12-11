@@ -11,6 +11,7 @@
 ;;; Code:
 
 (require 'project)
+(require 'cl-lib)
 
 (use-package vterm
   :ensure t
@@ -71,6 +72,13 @@
 
 (defvar-local clodhopper--started nil
   "When the program in this terminal started.")
+
+(defvar-local clodhopper--id nil
+  "This terminal's id, given to its program as CLODHOPPER_SESSION, so
+`clod hook' (run by Claude Code's hooks) can say which tab it is.")
+(put 'clodhopper--id 'permanent-local t)
+
+(defvar clodhopper--next-id 0)
 
 (defun clodhopper--buffers (kind)
   "Live terminal buffers of KIND, most recently used first."
@@ -225,14 +233,17 @@ and the address of this Emacs, so `clod' (and emacsclient) reach it."
 (defun clodhopper--terminal (kind name program &optional dir)
   "Start PROGRAM in a terminal of KIND called NAME, in DIR.
 DIR defaults to the current project."
-  (let ((dir (or dir (clodhopper--project-dir)))
-        (vterm-shell program)
-        (process-environment (clodhopper--terminal-environment))
-        (buffer (generate-new-buffer name)))
+  (let* ((dir (or dir (clodhopper--project-dir)))
+         (id (format "%d-%d" (emacs-pid) (cl-incf clodhopper--next-id)))
+         (vterm-shell program)
+         (process-environment (cons (concat "CLODHOPPER_SESSION=" id)
+                                    (clodhopper--terminal-environment)))
+         (buffer (generate-new-buffer name)))
     (with-current-buffer buffer
       (setq default-directory (file-name-as-directory dir))
       (vterm-mode)
       (setq clodhopper--kind kind
+            clodhopper--id id
             clodhopper--started (float-time)
             ;; terminals live in the dock
             mousemacs-buffer-area 'dock))

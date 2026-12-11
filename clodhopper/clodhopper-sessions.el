@@ -1,0 +1,233 @@
+;;; clodhopper-sessions.el --- Keeping track of Claude Code sessions  -*- lexical-binding: t -*-
+
+;;; Commentary:
+;;
+;; Claude Code runs a command at moments in a session (its "hooks"):
+;; when the session starts, when a prompt is sent, when it needs you
+;; (a permission question, or waiting for input) and when it has
+;; finished.  The workspace's settings make each run `clod hook EVENT',
+;; which calls `clodhopper-session-event' here.  With that:
+;;
+;; - a session's tab gets a marker (●) when it needs you or has
+;;   finished while you're looking elsewhere, until you look at it;
+;; - Clodhopper knows each tab's Claude Code session id, and remembers
+;;   the open sessions, so the next start reopens them (`claude
+;;   --resume'), with their tab names.
+;;
+;; Also here: Paste Image to Claude.
+
+;;; Code:
+
+(require 'clodhopper-terminal)
+
+;;; Tab markers
+
+(defvar-local clodhopper--attention nil
+  "Why this session wants Seamus: `waiting' (a question, or input) or
+`done' (finished).  nil once he has looked.")
+
+(defvar-local clodhopper--claude-id nil
+  "Claude Code's id for the session in this tab, for `claude --resume'.")
+(put 'clodhopper--claude-id 'permanent-local t)
+
+(defvar-local clodhopper--resumable nil
+  "Non-nil once the session has had a prompt: Claude Code only keeps
+(and so can only resume) sessions with a conversation.")
+(put 'clodhopper--resumable 'permanent-local t)
+
+(defface clodhopper-attention
+  '((t :inherit warning :weight bold))
+  "The marker on a tab whose Claude Code session wants you."
+  :group 'clodhopper)
+
+(defun clodhopper--find-session (id)
+  "The terminal buffer whose id is ID, or nil."
+  (and id (seq-find (lambda (b) (equal (buffer-local-value 'clodhopper--id b) id))
+                    (buffer-list))))
+
+(defun clodhopper--looking-at-p (buffer)
+  "Non-nil if Seamus is looking at BUFFER: it's in the selected window."
+  (eq buffer (window-buffer (selected-window))))
+
+(defun clodhopper-session-event (id event &optional claude-id)
+  "Claude Code in the terminal with id ID reached EVENT (a hook name:
+SessionStart, UserPromptSubmit, Notification or Stop).  CLAUDE-ID is
+its session id.  Marks or unmarks the tab, and remembers the session."
+  (let ((buffer (clodhopper--find-session id)))
+    (when buffer
+      (with-current-buffer buffer
+        (when (and claude-id (not (equal claude-id "")))
+          (unless (equal claude-id clodhopper--claude-id)
+            ;; a new session in this tab (e.g. after /clear): no
+            ;; conversation yet
+            (setq clodhopper--resumable nil))
+          (setq clodhopper--claude-id claude-id))
+        (when (equal event "UserPromptSubmit")
+          (setq clodhopper--resumable t))
+        (let ((attention (pcase event
+                           ("Notification" 'waiting)
+                           ("Stop" 'done)
+                           (_ nil))))
+          (setq clodhopper--attention
+                (and attention (not (clodhopper--looking-at-p buffer)) attention))
+          (when clodhopper--attention
+            (message "Claude Code: %s %s" (buffer-name buffer)
+                     (if (eq attention 'waiting) "needs you" "has finished")))))
+      (mousemacs-tabs-refresh)
+      (clodhopper-save-sessions)
+      buffer)))
+
+;; the marker, before the tab's name
+(defun clodhopper--tab-name (name-function buffer &rest args)
+  (let ((name (apply name-function buffer args)))
+    (if (and (buffer-live-p buffer) (buffer-local-value 'clodhopper--attention buffer))
+        (concat (propertize " ●" 'face 'clodhopper-attention
+                            'help-echo (if (eq (buffer-local-value 'clodhopper--attention buffer)
+                                               'waiting)
+                                           "Claude Code needs you"
+                                         "Claude Code has finished"))
+                name)
+      name)))
+(advice-add 'mousemacs-tab-name :around #'clodhopper--tab-name)
+
+;; looking at a tab clears its marker
+(defun clodhopper--clear-attention ()
+  (let ((buffer (window-buffer (selected-window))))
+    (when (buffer-local-value 'clodhopper--attention buffer)
+      (with-current-buffer buffer (setq clodhopper--attention nil))
+      (mousemacs-tabs-refresh))))
+(add-hook 'post-command-hook #'clodhopper--clear-attention)
+
+;;; Remembering sessions, to reopen them
+
+(defcustom clodhopper-reopen-sessions t
+  "Non-nil to reopen, at start-up, the Claude Code sessions that were
+open when Emacs last closed (as dock tabs, with their names)."
+  :type 'boolean
+  :group 'clodhopper)
+
+(defun clodhopper-toggle-reopen-sessions ()
+  "Turn reopening Claude Code sessions at start-up on or off (saved)."
+  (interactive)
+  (customize-save-variable 'clodhopper-reopen-sessions (not clodhopper-reopen-sessions))
+  (message "Claude Code sessions %s reopen at start-up"
+           (if clodhopper-reopen-sessions "will" "won't")))
+
+(defvar clodhopper-sessions-file
+  (if (fboundp 'no-littering-expand-var-file-name)
+      (no-littering-expand-var-file-name "clodhopper-sessions.eld")
+    (locate-user-emacs-file "clodhopper-sessions.eld"))
+  "Where the open Claude Code sessions are remembered.")
+
+(defvar clodhopper--restoring nil
+  "Non-nil while reopening sessions, so they aren't saved half-way.")
+
+(defun clodhopper--open-sessions ()
+  "The open sessions that can be resumed (they have a conversation),
+oldest tab first."
+  (seq-filter (lambda (b) (and (buffer-local-value 'clodhopper--claude-id b)
+                               (buffer-local-value 'clodhopper--resumable b)))
+              (reverse (clodhopper--buffers 'claude))))
+
+(defun clodhopper-save-sessions ()
+  "Remember the open Claude Code sessions, to reopen at start-up."
+  (unless clodhopper--restoring
+    (let ((sessions (mapcar (lambda (b)
+                              (with-current-buffer b
+                                (list :name (buffer-name)
+                                      :id clodhopper--claude-id
+                                      :dir default-directory)))
+                            (clodhopper--open-sessions))))
+      (make-directory (file-name-directory clodhopper-sessions-file) t)
+      (with-temp-file clodhopper-sessions-file
+        (let ((print-length nil) (print-level nil))
+          (prin1 sessions (current-buffer)))))))
+
+(defun clodhopper--session-closed ()
+  (when (eq clodhopper--kind 'claude)
+    ;; after the buffer has gone
+    (run-at-time 0 nil #'clodhopper-save-sessions)))
+(add-hook 'kill-buffer-hook #'clodhopper--session-closed)
+
+(defun clodhopper--saved-sessions ()
+  (when (file-readable-p clodhopper-sessions-file)
+    (ignore-errors
+      (with-temp-buffer
+        (insert-file-contents clodhopper-sessions-file)
+        (read (current-buffer))))))
+
+(defun clodhopper-reopen-sessions ()
+  "Reopen the Claude Code sessions that were open when Emacs last
+closed, as dock tabs with their names, without opening the dock."
+  (interactive)
+  (when (executable-find clodhopper-claude-program)
+    (let ((clodhopper--restoring t))
+      (dolist (session (clodhopper--saved-sessions))
+        (let ((id (plist-get session :id))
+              (dir (plist-get session :dir)))
+          (when (and (stringp id) (string-match-p "\\`[[:alnum:]-]+\\'" id)
+                     (not (seq-find (lambda (b) (equal (buffer-local-value 'clodhopper--claude-id b) id))
+                                    (buffer-list))))
+            (let ((buffer (clodhopper--terminal
+                           'claude (plist-get session :name)
+                           (concat clodhopper-claude-program " --resume " id)
+                           (if (and dir (file-directory-p dir)) dir (clodhopper--claude-dir)))))
+              (with-current-buffer buffer
+                (setq clodhopper--claude-id id
+                      clodhopper--resumable t
+                      mousemacs--docked t)))))))
+    (mousemacs-tabs-refresh)))
+
+(defun clodhopper--reopen-at-startup ()
+  (when clodhopper-reopen-sessions
+    (clodhopper-reopen-sessions)))
+(add-hook 'emacs-startup-hook #'clodhopper--reopen-at-startup)
+
+;;; Paste Image to Claude
+
+(defun clodhopper--save-clipboard-image (file)
+  "Save the image on the clipboard to FILE (PNG).  Non-nil if there was one."
+  (ignore-errors (delete-file file))
+  (cond
+   ((eq system-type 'darwin)
+    (call-process "osascript" nil nil nil
+                  "-e" (format "set f to open for access POSIX file %S with write permission" file)
+                  "-e" "try"
+                  "-e" "write (the clipboard as «class PNGf») to f"
+                  "-e" "end try"
+                  "-e" "close access f"))
+   ((executable-find "wl-paste")
+    (with-temp-file file
+      (set-buffer-multibyte nil)
+      (call-process "wl-paste" nil t nil "--type" "image/png")))
+   ((executable-find "xclip")
+    (with-temp-file file
+      (set-buffer-multibyte nil)
+      (call-process "xclip" nil t nil "-selection" "clipboard" "-t" "image/png" "-o"))))
+  (and (file-exists-p file)
+       (> (file-attribute-size (file-attributes file)) 0)))
+
+(defun clodhopper-paste-image ()
+  "Paste the image on the clipboard into Claude Code (the session on
+screen, or the last one used): it is saved as a PNG on the bench, and
+its path pasted in, which Claude Code reads as an image."
+  (interactive)
+  (clodhopper--check-claude)
+  (let* ((dir (if (file-directory-p (clodhopper-bench-dir))
+                  (expand-file-name "images" (clodhopper-bench-dir))
+                temporary-file-directory))
+         (file (expand-file-name (format-time-string "clipboard-%Y%m%d-%H%M%S.png") dir)))
+    (make-directory dir t)
+    (unless (clodhopper--save-clipboard-image file)
+      (ignore-errors (delete-file file))
+      (user-error "There's no image on the clipboard"))
+    (let* ((existing (clodhopper--current-session))
+           (buffer (or existing (clodhopper--make-claude))))
+      (pop-to-buffer buffer)
+      (unless (clodhopper--ready-p buffer)
+        (message "Waiting for Claude Code to be ready..."))
+      (clodhopper--paste buffer (concat file " ") clodhopper--claude-start-checks))))
+
+(provide 'clodhopper-sessions)
+
+;;; clodhopper-sessions.el ends here
