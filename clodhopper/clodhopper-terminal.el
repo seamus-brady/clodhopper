@@ -42,17 +42,29 @@
   (define-key map [C-S-iso-lefttab] #'tab-line-switch-to-prev-tab))
 
 (defcustom clodhopper-terminal-buffer "Terminal"
-  "Name of the terminal buffer (and its tab)."
+  "Name for new terminal tabs."
   :type 'string
   :group 'clodhopper)
 
 (defcustom clodhopper-claude-buffer "Claude Code"
-  "Name of the Claude Code buffer (and its tab)."
+  "Name for new Claude Code tabs.  Rename a tab to name its session."
   :type 'string
   :group 'clodhopper)
 
-(defvar-local clodhopper--terminal-p nil
-  "Non-nil in terminal buffers that Clodhopper started.")
+;; Terminals are found by this mark, not by name, so their tabs can be
+;; renamed freely.
+(defvar-local clodhopper--kind nil
+  "In terminals Clodhopper started: `claude' or `terminal'.")
+(put 'clodhopper--kind 'permanent-local t)
+
+(defun clodhopper--buffers (kind)
+  "Live terminal buffers of KIND, most recently used first."
+  (seq-filter (lambda (b) (eq (buffer-local-value 'clodhopper--kind b) kind))
+              (buffer-list)))
+
+(defun clodhopper--visible (kind)
+  "A terminal buffer of KIND showing in a window, or nil."
+  (seq-find #'get-buffer-window (clodhopper--buffers kind)))
 
 ;; No cursor flash (beacon) in terminals.  The program moves the
 ;; cursor all the time, so the flash never stopped: Emacs redrew over
@@ -65,7 +77,7 @@
 (defun clodhopper--terminal-exited (process)
   (let ((buffer (process-buffer process)))
     (when (and (buffer-live-p buffer)
-               (buffer-local-value 'clodhopper--terminal-p buffer))
+               (buffer-local-value 'clodhopper--kind buffer))
       (clodhopper-panel-hide buffer)
       (let ((kill-buffer-query-functions nil))
         (kill-buffer buffer)))))
@@ -111,39 +123,64 @@ if there is no workspace."
 
 ;;; Terminals
 
-(defun clodhopper--terminal (name program &optional dir)
-  "Start PROGRAM in a terminal buffer called NAME, in DIR.
+(defun clodhopper--terminal (kind name program &optional dir)
+  "Start PROGRAM in a terminal of KIND called NAME, in DIR.
 DIR defaults to the current project."
   (let* ((default-directory (or dir (clodhopper--project-dir)))
          (buffer (eat-make name program)))
     (with-current-buffer buffer
-      (setq clodhopper--terminal-p t)
+      (setq clodhopper--kind kind)
       ;; no *stars*, so it always has a tab, like a file
       (rename-buffer name t))
     buffer))
 
+(defun clodhopper--panel-toggle (kind direction size make)
+  "Hide the visible terminal of KIND, or show the last one used.
+If there is none, start one with MAKE."
+  (let ((visible (clodhopper--visible kind)))
+    (if visible
+        (clodhopper-panel-hide visible)
+      (clodhopper-panel-show (or (car (clodhopper--buffers kind)) (funcall make))
+                             direction size))))
+
+(defun clodhopper--make-terminal ()
+  (clodhopper--terminal 'terminal clodhopper-terminal-buffer (clodhopper--shell)))
+
 (defun clodhopper-terminal-toggle ()
   "Show or hide the terminal panel below the file windows."
   (interactive)
-  (clodhopper-panel-toggle
-   clodhopper-terminal-buffer 'below 0.3
-   (lambda () (clodhopper--terminal clodhopper-terminal-buffer (clodhopper--shell)))))
+  (clodhopper--panel-toggle 'terminal 'below 0.3 #'clodhopper--make-terminal))
 
 (defun clodhopper--check-claude ()
   (unless (executable-find clodhopper-claude-program)
     (user-error "Claude Code isn't installed: see https://claude.com/claude-code")))
 
 (defun clodhopper--make-claude ()
-  (clodhopper--terminal clodhopper-claude-buffer clodhopper-claude-program
+  (clodhopper--terminal 'claude clodhopper-claude-buffer clodhopper-claude-program
                         (clodhopper--claude-dir)))
 
+(defun clodhopper--show-claude (buffer)
+  "Show Claude Code BUFFER: in the Claude panel if one is showing,
+so sessions share it as tabs, or in a new panel on the right."
+  (let* ((visible (clodhopper--visible 'claude))
+         (window (and visible (get-buffer-window visible))))
+    (if window
+        (clodhopper-panel-switch window buffer)
+      (clodhopper-panel-show buffer 'right 0.45))))
+
 (defun clodhopper-claude-code ()
-  "Show or hide Claude Code in a panel on the right.
-It starts in Claude's workspace (see `clodhopper-clod-dir')."
+  "Show or hide the Claude Code panel, with the last session used.
+Claude Code starts in Claude's workspace (see `clodhopper-clod-dir')."
   (interactive)
   (clodhopper--check-claude)
-  (clodhopper-panel-toggle clodhopper-claude-buffer 'right 0.45
-                           #'clodhopper--make-claude))
+  (clodhopper--panel-toggle 'claude 'right 0.45 #'clodhopper--make-claude))
+
+(defun clodhopper-new-claude-session ()
+  "Start another Claude Code session, in its own tab.
+Rename the tab (right-click it) to name the session."
+  (interactive)
+  (clodhopper--check-claude)
+  (clodhopper--show-claude (clodhopper--make-claude)))
 
 ;;; Send to Claude Code
 
@@ -195,16 +232,18 @@ Check up to TRIES more times; then copy TEXT so it can be pasted by hand."
 
 (defun clodhopper-send-to-claude ()
   "Paste the selected text into Claude Code, to ask about it there.
-Opens the Claude Code panel if needed.  Nothing is sent to Claude
-until you type your question and press Return in the panel."
+It goes to the Claude Code session on screen, or else the last one
+used, or else a new one.  Nothing is sent to Claude until you type
+your question and press Return in the panel."
   (interactive)
   (unless (use-region-p) (user-error "Select some text first"))
   (clodhopper--check-claude)
   (let* ((text (clodhopper--selection-for-claude))
-         (existing (get-buffer clodhopper-claude-buffer))
+         (existing (or (clodhopper--visible 'claude)
+                       (car (clodhopper--buffers 'claude))))
          (buffer (or existing (clodhopper--make-claude))))
     (deactivate-mark)
-    (clodhopper-panel-show buffer 'right 0.45)
+    (clodhopper--show-claude buffer)
     ;; a new Claude Code takes a few seconds to start
     (clodhopper--paste buffer text (if existing 0 clodhopper--claude-start-checks))))
 

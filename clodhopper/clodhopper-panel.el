@@ -35,6 +35,14 @@ is already showing, just select it."
       (select-window window))
     window))
 
+(defun clodhopper-panel-switch (window buffer)
+  "Show BUFFER in panel WINDOW instead of what it shows now, and select it."
+  (with-current-buffer buffer
+    (add-hook 'kill-buffer-hook #'clodhopper--panel-killed nil t))
+  (set-window-buffer window buffer)
+  (select-window window)
+  window)
+
 (defun clodhopper-panel-hide (buffer)
   "Hide BUFFER: close its panels, and show another tab where it is
 showing in other windows."
@@ -43,15 +51,6 @@ showing in other windows."
              (window-deletable-p window))
         (delete-window window)
       (switch-to-prev-buffer window 'bury))))
-
-(defun clodhopper-panel-toggle (buffer-name direction size make)
-  "Hide the panel showing BUFFER-NAME, or show it on DIRECTION.
-SIZE is as for `clodhopper-panel-show'.  MAKE is called to create
-the buffer when it doesn't exist; it must return the buffer."
-  (let ((buffer (get-buffer buffer-name)))
-    (if (and buffer (get-buffer-window buffer))
-        (clodhopper-panel-hide buffer)
-      (clodhopper-panel-show (or buffer (funcall make)) direction size))))
 
 (provide 'clodhopper-panel)
 

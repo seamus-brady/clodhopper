@@ -23,13 +23,14 @@ git clone --recurse-submodules https://github.com/seamus-brady/clodhopper.git ~/
 
 | Menu item | What it does |
 |---|---|
-| Claude Code Panel | Runs Claude Code in a panel on the right, in the current project. Choose it again to hide the panel. |
+| Claude Code Panel | Shows or hides Claude Code in a panel on the right, with the session you used last. Claude Code starts in Claude's workspace (see below). |
+| New Claude Code Session | Starts another Claude Code session, in its own tab in the Claude panel. |
 | Terminal Panel | A terminal at the bottom of the window. Choose it again to hide it. |
 | Send to Claude Code | Pastes the selected text into Claude Code, with the file and line numbers it came from, so you can ask about it. Nothing is sent until you type your question and press Return. Also in the right-click menu. |
 | Show Bench in File Explorer | Shows Claude's clones of the repos it works on (see below). |
 | Show Workspace in File Explorer | Shows Claude's rules, notes and plans. |
 
-Claude Code and the terminal each have a tab (**Claude Code**, **Terminal**), like any file, so you can switch to them, close them and drag them with the tabs. Inside a terminal, Ctrl keys go to the program running in it; Ctrl-Tab still moves between tabs.
+Claude Code sessions and the terminal each have a tab (**Claude Code**, **Terminal**), like any file, so you can switch to them, close them and drag them with the tabs. Right-click a session's tab and choose **Rename Tab...** to name it, e.g. "Claude: website". Send to Claude Code goes to the session on screen, or else the one you used last. Inside a terminal, Ctrl keys go to the program running in it; Ctrl-Tab still moves between tabs.
 
 The first time Claude Code runs in a folder it asks whether you trust the folder. Send to Claude Code waits for you to answer before pasting.
 

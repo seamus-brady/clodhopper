@@ -37,14 +37,17 @@
 ;;;; Panels
 
 (defmacro clodhopper-test-with-panel (buffer-name &rest body)
-  "Run BODY in a one-window frame, then kill BUFFER-NAME."
+  "Run BODY in a one-window frame, then kill BUFFER-NAME and every
+terminal Clodhopper started."
   (declare (indent 1))
   `(save-window-excursion
      (delete-other-windows)
      (unwind-protect (progn ,@body)
-       (let ((buffer (get-buffer ,buffer-name)))
-         (when buffer
-           (let ((kill-buffer-query-functions nil))
+       (let ((kill-buffer-query-functions nil))
+         (dolist (buffer (cons (get-buffer ,buffer-name)
+                               (append (clodhopper--buffers 'claude)
+                                       (clodhopper--buffers 'terminal))))
+           (when (buffer-live-p buffer)
              (kill-buffer buffer)))))))
 
 (ert-deftest clodhopper-test-terminal-toggle ()
@@ -218,6 +221,73 @@ freeze Emacs on macOS when the toolbar was clicked."
 (ert-deftest clodhopper-test-claude-code-missing ()
   (let ((clodhopper-claude-program "no-such-claude-program"))
     (should-error (clodhopper-claude-code) :type 'user-error)))
+
+;;;; Several Claude Code sessions
+
+(ert-deftest clodhopper-test-new-session ()
+  "A new session gets its own tab, in the Claude panel already showing."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat"))
+      (clodhopper-claude-code)
+      (let ((first (current-buffer))
+            (panel (selected-window)))
+        (clodhopper-new-claude-session)
+        (let ((second (current-buffer)))
+          (should-not (eq first second))
+          (should (eq (selected-window) panel))
+          (should (eq (window-buffer panel) second))
+          (should (= (length (window-list)) 2))
+          (should (equal (clodhopper--buffers 'claude) (list second first)))
+          (should (memq first (mousemacs-tabs))))))))
+
+(ert-deftest clodhopper-test-renamed-session ()
+  "A renamed session is still found: sessions are marked, not named."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat"))
+      (clodhopper-claude-code)
+      (let ((session (current-buffer)))
+        (rename-buffer "Claude: website")
+        (clodhopper-claude-code)          ; hides it
+        (should-not (get-buffer-window session))
+        (clodhopper-claude-code)          ; shows the same one again
+        (should (eq (window-buffer) session))
+        (should (equal (clodhopper--buffers 'claude) (list session)))))))
+
+(ert-deftest clodhopper-test-send-picks-session ()
+  "Send to Claude Code goes to the session on screen, or else the
+last one used."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat")
+          (file-window (selected-window))
+          sent-to)
+      (clodhopper-claude-code)
+      (let ((first (current-buffer)))
+        (clodhopper-new-claude-session)
+        (let ((second (current-buffer)))
+          ;; show the first one again
+          (switch-to-buffer first)
+          (cl-letf (((symbol-function 'clodhopper--paste)
+                     (lambda (buffer &rest _) (setq sent-to buffer))))
+            (select-window file-window)
+            (with-temp-buffer
+              (insert "x")
+              (transient-mark-mode 1)
+              (set-mark (point-min))
+              (goto-char (point-max))
+              (activate-mark)
+              (clodhopper-send-to-claude))
+            (should (eq sent-to first))
+            ;; none on screen: the last one used
+            (clodhopper-panel-hide first)
+            (with-current-buffer second (bury-buffer))
+            (with-temp-buffer
+              (insert "x")
+              (transient-mark-mode 1)
+              (set-mark (point-min))
+              (goto-char (point-max))
+              (activate-mark)
+              (clodhopper-send-to-claude))
+            (should (eq sent-to first))))))))
 
 ;;;; Send to Claude Code
 

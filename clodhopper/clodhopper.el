@@ -25,6 +25,7 @@
   "The Clodhopper menu."
   '("Clod"
     ["Claude Code Panel" clodhopper-claude-code]
+    ["New Claude Code Session" clodhopper-new-claude-session]
     ["Terminal Panel" clodhopper-terminal-toggle]
     "--"
     ["Send to Claude Code" clodhopper-send-to-claude :active (use-region-p)]
