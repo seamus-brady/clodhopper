@@ -41,6 +41,22 @@
   (define-key map [C-S-tab] #'tab-line-switch-to-prev-tab)
   (define-key map [C-S-iso-lefttab] #'tab-line-switch-to-prev-tab))
 
+;; Paste (Ctrl-V, Cmd-V, Edit > Paste) sends the text to the program
+;; in a terminal, rather than into the terminal's screen.  These all
+;; run `cua-paste', which takes priority over the terminal's own keys.
+(defun clodhopper--terminal-paste (paste &rest args)
+  (if (and (derived-mode-p 'eat-mode)
+           (or eat--semi-char-mode eat--char-mode))
+      (call-interactively #'eat-yank)
+    (apply paste args)))
+(advice-add 'cua-paste :around #'clodhopper--terminal-paste)
+
+;; The mouse stays with Emacs: drag to select and copy, right-click
+;; for the menu, the wheel scrolls back through the output.  (Claude
+;; Code asks for every mouse event, which took all of these away, and
+;; made Emacs redraw on every mouse movement.)
+(setq eat-enable-mouse nil)
+
 (defcustom clodhopper-terminal-buffer "Terminal"
   "Name for new terminal tabs."
   :type 'string

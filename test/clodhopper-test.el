@@ -161,6 +161,40 @@ panel on the right."
               (should (eq (window-buffer panel) (get-buffer clodhopper-claude-buffer)))))
         (kill-buffer other)))))
 
+(ert-deftest clodhopper-test-terminal-copy-paste ()
+  "Paste sends text to the program; the mouse stays with Emacs, so
+dragging selects text and right-click opens the menu."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat"))
+      (clodhopper-claude-code)
+      ;; Ctrl-V, Cmd-V and Edit > Paste all end up in `cua-paste'
+      (should (eq (key-binding (kbd "C-v")) 'cua-paste))
+      (should (eq (key-binding [?\s-v]) 'cua-paste))
+      (let (pasted)
+        (cl-letf (((symbol-function 'eat-yank)
+                   (lambda () (interactive) (setq pasted t))))
+          (call-interactively #'cua-paste))
+        (should pasted))
+      ;; and in a file buffer paste is still a normal paste
+      (with-temp-buffer
+        (let ((kill-ring (list "hello")) (kill-ring-yank-pointer nil))
+          (setq kill-ring-yank-pointer kill-ring)
+          (call-interactively #'cua-paste)
+          (should (equal (buffer-string) "hello"))))
+      (should-not eat-enable-mouse)
+      ;; the program asking for the mouse doesn't take it
+      (eat-term-process-output eat-terminal "\e[?1003h\e[?1006h")
+      (eat-term-redisplay eat-terminal)
+      (dolist (key '([down-mouse-1] [drag-mouse-1] [down-mouse-3] [mouse-3] [mouse-movement]))
+        (ert-info ((key-description key) :prefix "key: ")
+          (should-not (eq (key-binding key) 'eat-self-input))))
+      ;; nothing in the terminal takes the right button, so it opens
+      ;; the Mousemacs right-click menu, as in a file
+      (should-not (local-key-binding [mouse-3]))
+      (should-not (minor-mode-key-binding [mouse-3]))
+      (should-not (local-key-binding [down-mouse-3]))
+      (should-not (minor-mode-key-binding [down-mouse-3])))))
+
 (ert-deftest clodhopper-test-ctrl-tab-in-terminal ()
   (clodhopper-test-with-panel clodhopper-claude-buffer
     (let ((clodhopper-claude-program "/bin/cat"))

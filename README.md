@@ -30,7 +30,7 @@ git clone --recurse-submodules https://github.com/seamus-brady/clodhopper.git ~/
 | Show Bench in File Explorer | Shows Claude's clones of the repos it works on (see below). |
 | Show Workspace in File Explorer | Shows Claude's rules, notes and plans. |
 
-Claude Code sessions and the terminal each have a tab (**Claude Code**, **Terminal**), like any file, so you can switch to them, close them and drag them with the tabs. Right-click a session's tab and choose **Rename Tab...** to name it, e.g. "Claude: website". Send to Claude Code goes to the session on screen, or else the one you used last. Inside a terminal, Ctrl keys go to the program running in it; Ctrl-Tab still moves between tabs.
+Claude Code sessions and the terminal each have a tab (**Claude Code**, **Terminal**), like any file, so you can switch to them, close them and drag them with the tabs. Right-click a session's tab and choose **Rename Tab...** to name it, e.g. "Claude: website". Send to Claude Code goes to the session on screen, or else the one you used last. Inside a terminal, Ctrl keys go to the program running in it; Ctrl-Tab still moves between tabs, and Ctrl-V, Cmd-V and Edit > Paste paste into the program. The mouse works as in a file: drag to select and copy, right-click for the menu, scroll back through the output with the wheel.
 
 The first time Claude Code runs in a folder it asks whether you trust the folder. Send to Claude Code waits for you to answer before pasting.
 
