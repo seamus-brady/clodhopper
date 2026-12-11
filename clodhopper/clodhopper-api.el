@@ -13,7 +13,7 @@
 ;;   clod terminal NAME [-- COMMAND]    a terminal tab in the dock
 ;;   clod claude NAME                   a new Claude Code session
 ;;   clod send NAME [--enter]           type text (stdin) into a terminal
-;;   clod focus|close NAME, clod move NAME dock|editor, clod rename NAME NEW
+;;   clod focus|close NAME, clod move NAME dock|editor [--focus], clod rename NAME NEW
 ;;   clod dock show|hide|bottom|right
 ;;   clod message TEXT
 ;;   clod eval                          run Lisp (stdin), print the result
@@ -49,12 +49,35 @@
           ((eq (mousemacs-buffer-area buffer) 'dock) "output")
           (t "other"))))
 
+(defun clodhopper-api--keep-focus (buffer fn)
+  "Call FN, which shows BUFFER somewhere, without taking focus.
+Afterwards the selected window is selected again.  If it is the dock,
+it also shows what it showed before, unless that was BUFFER itself:
+the caller is usually a session in the dock with Seamus typing to it,
+and a tab shown in its window would get his typing.  BUFFER still
+gets its tab in its area."
+  (let* ((window (selected-window))
+         (shown (window-buffer window))
+         (dock (eq window (mousemacs-dock-window))))
+    (prog1 (funcall fn)
+      (when (window-live-p window)
+        (when (and dock
+                   (buffer-live-p shown)
+                   (not (eq shown buffer))
+                   (not (eq (window-buffer window) shown)))
+          (set-window-buffer window shown))
+        (select-window window)
+        (mousemacs-tabs-refresh)))))
+
 (defun clodhopper-api--show (buffer focus)
-  "Show BUFFER in its area; select it if FOCUS.  Return its window."
+  "Show BUFFER in its area; select it if FOCUS.  Return its window,
+or nil if it is a tab there but not shown (see
+`clodhopper-api--keep-focus')."
   (let ((window (if focus (progn (pop-to-buffer buffer) (selected-window))
-                  (display-buffer buffer))))
+                  (clodhopper-api--keep-focus
+                   buffer (lambda () (display-buffer buffer))))))
     (mousemacs-tabs-refresh)
-    window))
+    (and (window-live-p window) (eq (window-buffer window) buffer) window)))
 
 (defun clodhopper-api--area-tabs (area)
   "The tabs in AREA, as alists, in tab order."
@@ -185,12 +208,17 @@ only if :enter."
     '((closed . t))))
 
 (defun clodhopper-api-move (args)
-  "Move the tab :name to :area, \"dock\" or \"editor\"."
+  "Move the tab :name to :area, \"dock\" or \"editor\".
+It is selected there only if :focus."
   (let ((buffer (clodhopper-api--tab (plist-get args :name)))
         (area (intern (plist-get args :area))))
     (unless (memq area '(dock editor))
       (error "Area must be dock or editor, not %S" (plist-get args :area)))
-    (mousemacs-move-buffer buffer area)
+    (if (plist-get args :focus)
+        (mousemacs-move-buffer buffer area)
+      ;; `mousemacs-move-buffer' selects the tab, as a menu command should
+      (clodhopper-api--keep-focus
+       buffer (lambda () (mousemacs-move-buffer buffer area))))
     `((name . ,(buffer-name buffer)))))
 
 (defun clodhopper-api-rename (args)

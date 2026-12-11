@@ -606,6 +606,35 @@ as `clod' does; return the reply as an alist."
      (should-not (alist-get 'ok (clodhopper-test-api "frobnicate")))
      (should-not (alist-get 'ok (clodhopper-test-api "-run"))))))
 
+(ert-deftest clodhopper-test-api-keeps-focus ()
+  "Without :focus, nothing takes the keyboard from the caller: a session
+typing in the dock keeps its window, selected and showing it."
+  (clodhopper-test-with-api
+   (let ((session (get-buffer-create "clod-test-session")))
+     (with-current-buffer session (setq mousemacs-buffer-area 'dock))
+     (pop-to-buffer session)
+     (let ((dock (selected-window)))
+       (should (eq dock (mousemacs-dock-window)))
+       (cl-flet ((still-typing ()
+                   (should (eq (selected-window) dock))
+                   (should (eq (window-buffer dock) session))))
+         (clodhopper-test-api "show" :name "clod-test-view" :text "x")
+         (still-typing)
+         (clodhopper-test-api "move" :name "clod-test-view" :area "dock")
+         (still-typing)
+         (should (memq (get-buffer "clod-test-view") (mousemacs--dock-buffers)))
+         ;; moving to the editor shows it there, unselected
+         (clodhopper-test-api "move" :name "clod-test-view" :area "editor")
+         (still-typing)
+         (should (get-buffer-window "clod-test-view"))
+         ;; a dock view becomes a tab in the dock, not the session's window
+         (clodhopper-test-api "show" :name "clod-test-log" :text "y" :dock t)
+         (still-typing)
+         (should (memq (get-buffer "clod-test-log") (mousemacs--dock-buffers)))
+         ;; with :focus it is selected, as before
+         (clodhopper-test-api "move" :name "clod-test-view" :area "dock" :focus t)
+         (should (eq (window-buffer (selected-window)) (get-buffer "clod-test-view"))))))))
+
 (ert-deftest clodhopper-test-api-dock-and-eval ()
   (clodhopper-test-with-api
    (clodhopper-test-api "show" :name "clod-test-out" :text "x" :dock t)

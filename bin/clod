@@ -15,7 +15,7 @@ file so nothing needs quoting, and prints the reply as JSON.
                                              a new Claude Code session
   clod send NAME [--enter] < text            type text into a terminal tab
   clod focus NAME | clod close NAME          select or close a tab
-  clod move NAME dock|editor                 move a tab to the other area
+  clod move NAME dock|editor [--focus]       move a tab to the other area
   clod rename NAME NEW                       rename a tab
   clod dock show|hide|bottom|right           open, close or move the dock
   clod message TEXT                          a message at the bottom of Emacs
@@ -108,6 +108,7 @@ def main(argv):
     s = sub.add_parser("move", help="move a tab to the dock or the editor")
     s.add_argument("name")
     s.add_argument("area", choices=["dock", "editor"])
+    s.add_argument("--focus", action="store_true")
 
     s = sub.add_parser("rename", help="rename a tab")
     s.add_argument("name")
@@ -156,7 +157,7 @@ def main(argv):
     elif a.op in ("focus", "close"):
         req.update(name=a.name)
     elif a.op == "move":
-        req.update(name=a.name, area=a.area)
+        req.update(name=a.name, area=a.area, focus=a.focus)
     elif a.op == "rename":
         req.update(name=a.name, new=a.new)
     elif a.op == "dock":
