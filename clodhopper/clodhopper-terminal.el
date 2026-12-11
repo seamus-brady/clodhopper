@@ -54,6 +54,13 @@
 (defvar-local clodhopper--terminal-p nil
   "Non-nil in terminal buffers that Clodhopper started.")
 
+;; No cursor flash (beacon) in terminals.  The program moves the
+;; cursor all the time, so the flash never stopped: Emacs redrew over
+;; 100 times a second, and on macOS a toolbar click during a redraw
+;; could freeze Emacs.
+(with-eval-after-load 'beacon
+  (add-to-list 'beacon-dont-blink-major-modes 'eat-mode))
+
 ;; close the panel when the program in it exits
 (defun clodhopper--terminal-exited (process)
   (let ((buffer (process-buffer process)))

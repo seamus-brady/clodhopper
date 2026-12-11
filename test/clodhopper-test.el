@@ -195,6 +195,11 @@ panel on the right."
       (should (= (length (window-list)) 1))
       (should-not (eq (window-buffer) (get-buffer clodhopper-claude-buffer))))))
 
+(ert-deftest clodhopper-test-no-beacon-in-terminals ()
+  "Beacon's cursor flash kept terminals redrawing nonstop, which could
+freeze Emacs on macOS when the toolbar was clicked."
+  (should (memq 'eat-mode beacon-dont-blink-major-modes)))
+
 (ert-deftest clodhopper-test-quiet-native-comp ()
   (should (eq native-comp-async-report-warnings-errors 'silent)))
 
