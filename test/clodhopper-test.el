@@ -42,16 +42,19 @@ terminal Clodhopper started."
   (declare (indent 1))
   `(save-window-excursion
      (delete-other-windows)
-     (unwind-protect (progn ,@body)
-       (let ((kill-buffer-query-functions nil))
-         (dolist (buffer (cons (get-buffer ,buffer-name)
-                               (append (clodhopper--buffers 'claude)
-                                       (clodhopper--buffers 'terminal))))
-           (when (buffer-live-p buffer)
-             (kill-buffer buffer)))))))
+     (set-frame-parameter nil 'mousemacs-dock-size nil)
+     (let ((mousemacs-dock-side 'bottom))
+       (unwind-protect (progn ,@body)
+         (let ((kill-buffer-query-functions nil))
+           (dolist (buffer (cons (get-buffer ,buffer-name)
+                                 (append (clodhopper--buffers 'claude)
+                                         (clodhopper--buffers 'terminal))))
+             (when (buffer-live-p buffer)
+               (kill-buffer buffer))))
+         (when (mousemacs-dock-window) (mousemacs-dock-hide))))))
 
 (ert-deftest clodhopper-test-terminal-toggle ()
-  "The terminal panel opens below the file window and closes again."
+  "The terminal opens in the dock, below the file window, and closes again."
   (clodhopper-test-with-panel clodhopper-terminal-buffer
     (let ((explicit-shell-file-name "/bin/sh")
           (file-window (selected-window)))
@@ -98,15 +101,16 @@ terminal Clodhopper started."
   (should-error (clodhopper-show-bench) :type 'user-error))
 
 (ert-deftest clodhopper-test-claude-code-panel ()
-  "Without a workspace, Claude Code runs in the current project, in a
-panel on the right."
+  "Without a workspace, Claude Code runs in the current project, in the
+dock below the file window."
   (clodhopper-test-with-panel clodhopper-claude-buffer
     (let ((clodhopper-claude-program "/bin/cat")
           (default-directory temporary-file-directory)
           (file-window (selected-window)))
       (clodhopper-claude-code)
       (let ((window (get-buffer-window clodhopper-claude-buffer)))
-        (should (eq (window-in-direction 'right file-window) window))
+        (should (eq window (mousemacs-dock-window)))
+        (should (eq (window-in-direction 'below file-window) window))
         (should (string-match-p "exec /bin/cat\\'"
                                 (car (last (process-command
                                             (get-buffer-process clodhopper-claude-buffer))))))
@@ -130,36 +134,44 @@ panel on the right."
         (delete-other-windows)
         (should (equal (list window) (window-list)))))))
 
-;; Every buffer has a tab, so panels can be managed with the tabs and
-;; menus like anything else.
-(ert-deftest clodhopper-test-panels-have-tabs ()
+;; Every buffer has a tab, so sessions can be managed with the tabs and
+;; menus like anything else: Claude Code's are in the dock.
+(ert-deftest clodhopper-test-sessions-have-dock-tabs ()
   (clodhopper-test-with-panel clodhopper-claude-buffer
     (let ((clodhopper-claude-program "/bin/cat")
           (file-window (selected-window)))
       (clodhopper-claude-code)
       (let ((claude (current-buffer)))
         (should tab-line-mode)
-        (should-not (string-prefix-p "*" (buffer-name claude)))
-        ;; and it still has a tab from a file window
+        (should (memq claude (mousemacs-tabs)))
+        ;; the editor's tabs are files
         (with-selected-window file-window
-          (with-temp-buffer
-            (should (memq claude (mousemacs-tabs)))))))))
+          (should-not (memq claude (mousemacs-tabs))))))))
 
-(ert-deftest clodhopper-test-panel-can-switch-tabs ()
-  "Choosing another tab in a panel shows it there, like any window."
+(ert-deftest clodhopper-test-file-from-dock-opens-in-editor ()
+  "A file chosen from the dock opens in the editor, not the dock."
   (clodhopper-test-with-panel clodhopper-claude-buffer
     (let ((clodhopper-claude-program "/bin/cat")
+          (file-window (selected-window))
           (other (get-buffer-create "clodhopper-test-file")))
       (unwind-protect
           (progn
             (clodhopper-claude-code)
-            (let ((panel (selected-window)))
-              (should-not (window-dedicated-p panel))
+            (let ((dock (selected-window)))
               (switch-to-buffer other)
-              (should (eq (window-buffer panel) other))
-              (switch-to-buffer clodhopper-claude-buffer)
-              (should (eq (window-buffer panel) (get-buffer clodhopper-claude-buffer)))))
+              (should (eq (window-buffer dock) (get-buffer clodhopper-claude-buffer)))
+              (should (eq (window-buffer file-window) other))))
         (kill-buffer other)))))
+
+(ert-deftest clodhopper-test-dock-on-the-right ()
+  "With the dock on the right, Claude Code is beside the files."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat")
+          (mousemacs-dock-side 'right)
+          (file-window (selected-window)))
+      (clodhopper-claude-code)
+      (should (eq (window-in-direction 'right file-window)
+                  (get-buffer-window clodhopper-claude-buffer))))))
 
 (ert-deftest clodhopper-test-terminal-copy-paste ()
   "Paste sends text to the program; the mouse stays with Emacs, so
@@ -242,7 +254,7 @@ word wrap jumbled Claude Code's full-width lines as it redrew."
       (ert-info ((format "%S" (mapcar (lambda (w) (buffer-name (window-buffer w)))
                                       (window-list)))
                  :prefix "windows: ")
-        (should-not (seq-find (lambda (w) (and (window-parameter w 'clodhopper-panel)
+        (should-not (seq-find (lambda (w) (and (window-parameter w 'mousemacs-dock)
                                                (buffer-local-value 'clodhopper--kind
                                                                    (window-buffer w))))
                               (window-list)))))))
@@ -301,7 +313,7 @@ freeze Emacs on macOS when the toolbar was clicked."
 ;;;; Several Claude Code sessions
 
 (ert-deftest clodhopper-test-new-session ()
-  "A new session gets its own tab, in the Claude panel already showing."
+  "A new session gets its own tab, in the dock."
   (clodhopper-test-with-panel clodhopper-claude-buffer
     (let ((clodhopper-claude-program "/bin/cat"))
       (clodhopper-claude-code)
@@ -354,7 +366,7 @@ last one used."
               (clodhopper-send-to-claude))
             (should (eq sent-to first))
             ;; none on screen: the last one used
-            (clodhopper-panel-hide first)
+            (clodhopper--hide first)
             (with-current-buffer second (bury-buffer))
             (with-temp-buffer
               (insert "x")
@@ -398,9 +410,9 @@ last one used."
                      (lambda (string &optional _paste) (setq sent string))))
             (clodhopper-send-to-claude))
           (should-not (region-active-p))
-          (let ((panel (get-buffer-window clodhopper-claude-buffer)))
-            (should (eq (window-in-direction 'right file-window) panel))
-            (should (eq (selected-window) panel)))
+          (let ((dock (get-buffer-window clodhopper-claude-buffer)))
+            (should (eq (window-in-direction 'below file-window) dock))
+            (should (eq (selected-window) dock)))
           (should (equal sent
                          (format "From %s, lines 1-2:\n```\n(defun foo ()\n  42)\n```\n"
                                  (abbreviate-file-name

@@ -1,9 +1,9 @@
-;;; clodhopper-terminal.el --- Terminal and Claude Code panels  -*- lexical-binding: t -*-
+;;; clodhopper-terminal.el --- Terminal and Claude Code in the dock  -*- lexical-binding: t -*-
 
 ;;; Commentary:
 ;;
-;; A terminal panel below the file windows, and Claude Code panels on
-;; the right.  Both use vterm, a real terminal emulator (libvterm, as
+;; Claude Code sessions and a terminal, as tabs in the Mousemacs dock
+;; (at the bottom, or on the right).  They use vterm, a real terminal emulator (libvterm, as
 ;; used by Neovim), so full-screen programs like Claude Code draw
 ;; properly.  vterm compiles a small module the first time it loads,
 ;; which needs cmake and libtool (on a Mac: brew install cmake libtool).
@@ -11,7 +11,6 @@
 ;;; Code:
 
 (require 'project)
-(require 'clodhopper-panel)
 
 (use-package vterm
   :ensure t
@@ -108,7 +107,7 @@
   (add-to-list 'beacon-dont-blink-major-modes 'vterm-mode))
 
 ;; When the program in a terminal exits, vterm closes its tab (and the
-;; panel closes with it)
+;; dock closes if it was the last one)
 (setq vterm-kill-buffer-on-exit t)
 
 ;;; The Clod folder: Claude's workspace and bench
@@ -180,25 +179,34 @@ DIR defaults to the current project."
       (setq default-directory (file-name-as-directory dir))
       (vterm-mode)
       (setq clodhopper--kind kind
-            clodhopper--started (float-time)))
+            clodhopper--started (float-time)
+            ;; terminals live in the dock
+            mousemacs-buffer-area 'dock))
     buffer))
 
-(defun clodhopper--panel-toggle (kind direction size make)
-  "Hide the visible terminal of KIND, or show the last one used.
+(defun clodhopper--hide (buffer)
+  "Hide BUFFER: close the dock if it shows it, or show another tab in
+an editor window showing it."
+  (dolist (window (get-buffer-window-list buffer nil t))
+    (if (eq window (mousemacs-dock-window))
+        (mousemacs-dock-hide)
+      (switch-to-prev-buffer window))))
+
+(defun clodhopper--toggle (kind make)
+  "Hide the terminal of KIND on screen, or show the last one used.
 If there is none, start one with MAKE."
   (let ((visible (clodhopper--visible kind)))
     (if visible
-        (clodhopper-panel-hide visible)
-      (clodhopper-panel-show (or (car (clodhopper--buffers kind)) (funcall make))
-                             direction size))))
+        (clodhopper--hide visible)
+      (pop-to-buffer (or (car (clodhopper--buffers kind)) (funcall make))))))
 
 (defun clodhopper--make-terminal ()
   (clodhopper--terminal 'terminal clodhopper-terminal-buffer (clodhopper--shell)))
 
 (defun clodhopper-terminal-toggle ()
-  "Show or hide the terminal panel below the file windows."
+  "Show or hide the terminal, in the dock."
   (interactive)
-  (clodhopper--panel-toggle 'terminal 'below 0.3 #'clodhopper--make-terminal))
+  (clodhopper--toggle 'terminal #'clodhopper--make-terminal))
 
 (defun clodhopper--check-claude ()
   (unless (executable-find clodhopper-claude-program)
@@ -208,28 +216,19 @@ If there is none, start one with MAKE."
   (clodhopper--terminal 'claude clodhopper-claude-buffer clodhopper-claude-program
                         (clodhopper--claude-dir)))
 
-(defun clodhopper--show-claude (buffer)
-  "Show Claude Code BUFFER: in the Claude panel if one is showing,
-so sessions share it as tabs, or in a new panel on the right."
-  (let* ((visible (clodhopper--visible 'claude))
-         (window (and visible (get-buffer-window visible))))
-    (if window
-        (clodhopper-panel-switch window buffer)
-      (clodhopper-panel-show buffer 'right 0.45))))
-
 (defun clodhopper-claude-code ()
-  "Show or hide the Claude Code panel, with the last session used.
+  "Show or hide Claude Code, in the dock, with the last session used.
 Claude Code starts in Claude's workspace (see `clodhopper-clod-dir')."
   (interactive)
   (clodhopper--check-claude)
-  (clodhopper--panel-toggle 'claude 'right 0.45 #'clodhopper--make-claude))
+  (clodhopper--toggle 'claude #'clodhopper--make-claude))
 
 (defun clodhopper-new-claude-session ()
   "Start another Claude Code session, in its own tab.
 Rename the tab (right-click it) to name the session."
   (interactive)
   (clodhopper--check-claude)
-  (clodhopper--show-claude (clodhopper--make-claude)))
+  (pop-to-buffer (clodhopper--make-claude)))
 
 ;;; Send to Claude Code
 
@@ -294,7 +293,7 @@ Check up to TRIES more times; then copy TEXT so it can be pasted by hand."
   "Paste the selected text into Claude Code, to ask about it there.
 It goes to the Claude Code session on screen, or else the last one
 used, or else a new one.  Nothing is sent to Claude until you type
-your question and press Return in the panel."
+your question and press Return in Claude Code."
   (interactive)
   (unless (use-region-p) (user-error "Select some text first"))
   (clodhopper--check-claude)
@@ -303,7 +302,7 @@ your question and press Return in the panel."
                        (car (clodhopper--buffers 'claude))))
          (buffer (or existing (clodhopper--make-claude))))
     (deactivate-mark)
-    (clodhopper--show-claude buffer)
+    (pop-to-buffer buffer)
     ;; a new Claude Code takes a few seconds to start
     (clodhopper--paste buffer text clodhopper--claude-start-checks)))
 
