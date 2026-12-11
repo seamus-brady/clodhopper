@@ -195,6 +195,28 @@ dragging selects text and right-click opens the menu."
       (should-not (local-key-binding [down-mouse-3]))
       (should-not (minor-mode-key-binding [down-mouse-3])))))
 
+(ert-deftest clodhopper-test-terminal-display ()
+  "Terminals have no word wrap, line numbers or file-editing helpers:
+word wrap jumbled Claude Code's full-width lines as it redrew."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat"))
+      (clodhopper-claude-code)
+      (dolist (mode clodhopper--not-in-terminals)
+        (ert-info ((symbol-name mode) :prefix "mode: ")
+          (should-not (and (boundp mode) (symbol-value mode)))))
+      (should truncate-lines)
+      (should (eq buffer-undo-list t))
+      ;; the terminal is no wider than the window
+      (eat--adjust-process-window-size (get-buffer-process (current-buffer))
+                                       (get-buffer-window-list nil nil t))
+      (should (<= (car (eat-term-size eat-terminal))
+                  (window-max-chars-per-line)))))
+  ;; file buffers keep them
+  (with-temp-buffer
+    (text-mode)
+    (should visual-line-mode)
+    (should display-line-numbers)))
+
 (ert-deftest clodhopper-test-ctrl-tab-in-terminal ()
   (clodhopper-test-with-panel clodhopper-claude-buffer
     (let ((clodhopper-claude-program "/bin/cat"))

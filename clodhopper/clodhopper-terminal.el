@@ -82,6 +82,25 @@
   "A terminal buffer of KIND showing in a window, or nil."
   (seq-find #'get-buffer-window (clodhopper--buffers kind)))
 
+;; Terminals show the program's screen as it draws it: no word wrap
+;; (which jumbled Claude Code's full-width lines), no line numbers,
+;; and none of the file-editing helpers, which only slow it down.
+;; Mousemacs turns these on everywhere, so turn them off afterwards.
+(defvar clodhopper--not-in-terminals
+  '(display-line-numbers-mode visual-line-mode flycheck-mode company-mode
+    undo-tree-mode eldoc-mode diff-hl-mode)
+  "Modes turned off in terminals.")
+
+(defun clodhopper--terminal-display ()
+  (when (derived-mode-p 'eat-mode)
+    (dolist (mode clodhopper--not-in-terminals)
+      (when (and (boundp mode) (symbol-value mode))
+        (funcall mode -1)))
+    (setq-local truncate-lines t)
+    (setq buffer-undo-list t)))
+;; late, after Mousemacs's global modes have turned on
+(add-hook 'after-change-major-mode-hook #'clodhopper--terminal-display 90)
+
 ;; No cursor flash (beacon) in terminals.  The program moves the
 ;; cursor all the time, so the flash never stopped: Emacs redrew over
 ;; 100 times a second, and on macOS a toolbar click during a redraw
