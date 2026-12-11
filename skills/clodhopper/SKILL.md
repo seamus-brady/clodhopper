@@ -7,14 +7,14 @@ description: Use the Clodhopper editor you are running in (Seamus's mouse-first 
 
 You run inside **Clodhopper**, Seamus's mouse-first Emacs. `$CLODHOPPER` is
 set in its terminals; if it isn't set, you're not in Clodhopper and this
-skill doesn't apply.
-
-This skill lives in the Clodhopper repo (`skills/clodhopper/`), next to the
-`clod` code it describes: when you change `clod`, update this file in the
-same commit. It is built on **Mousemacs**:
+skill doesn't apply. Clodhopper is built on **Mousemacs**:
 
 - Clodhopper: github.com/seamus-brady/clodhopper (`~/.emacs.d`)
 - Mousemacs: github.com/seamus-brady/mousemacs (a git submodule of it)
+
+This skill lives in the Clodhopper repo (`skills/clodhopper/`), next to the
+`clod` code it describes: when you change `clod`, update this file in the
+same commit.
 
 ## Words
 
