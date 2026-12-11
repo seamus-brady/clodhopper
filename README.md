@@ -24,14 +24,14 @@ git clone --recurse-submodules https://github.com/seamus-brady/clodhopper.git ~/
 
 | Menu item | What it does |
 |---|---|
-| Claude Code Panel | Shows or hides Claude Code in a panel on the right, with the session you used last. Claude Code starts in Claude's workspace (see below). |
-| New Claude Code Session | Starts another Claude Code session, in its own tab in the Claude panel. |
-| Terminal Panel | A terminal at the bottom of the window. Choose it again to hide it. |
+| Claude Code Panel | Shows or hides Claude Code in the dock, with the session you used last. Claude Code starts in Claude's workspace (see below). |
+| New Claude Code Session | Starts another Claude Code session, as another tab in the dock. |
+| Terminal Panel | Shows or hides a terminal, in the dock. |
 | Send to Claude Code | Pastes the selected text into Claude Code, with the file and line numbers it came from, so you can ask about it. Nothing is sent until you type your question and press Return. Also in the right-click menu. |
 | Show Bench in File Explorer | Shows Claude's clones of the repos it works on (see below). |
 | Show Workspace in File Explorer | Shows Claude's rules, notes and plans. |
 
-Claude Code sessions and the terminal each have a tab (**Claude Code**, **Terminal**), like any file, so you can switch to them, close them and drag them with the tabs. Right-click a session's tab and choose **Rename Tab...** to name it, e.g. "Claude: website". Send to Claude Code goes to the session on screen, or else the one you used last. Inside a terminal, Ctrl keys go to the program running in it; Ctrl-Tab still moves between tabs, and Ctrl-V, Cmd-V and Edit > Paste paste into the program. The mouse works as in a file: drag to select and copy, right-click for the menu, scroll back through the output with the wheel.
+Claude Code sessions and the terminal are tabs in the Mousemacs **dock**, below the files (or on the right: right-click > Window > Dock on the Right), next to output such as warnings. Files stay in the editor above, so a file opened from the dock opens there. Drag the dock's edge to resize it, and right-click a tab to move it between the dock and the editor, e.g. to give a Claude session the full width. Right-click a session's tab and choose **Rename Tab...** to name it, e.g. "Claude: website". Send to Claude Code goes to the session on screen, or else the one you used last. Inside a terminal, Ctrl keys go to the program running in it; Ctrl-Tab still moves between tabs, and Ctrl-V, Cmd-V and Edit > Paste paste into the program. The mouse works as in a file: drag to select and copy, right-click for the menu, scroll back through the output with the wheel.
 
 The first time Claude Code runs in a folder it asks whether you trust the folder. Send to Claude Code waits for you to answer before pasting.
 
