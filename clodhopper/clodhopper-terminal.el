@@ -283,9 +283,48 @@ If there is none, start one with MAKE."
   (unless (executable-find clodhopper-claude-program)
     (user-error "Claude Code isn't installed: see https://claude.com/claude-code")))
 
-(defun clodhopper--make-claude ()
-  (clodhopper--terminal 'claude clodhopper-claude-buffer clodhopper-claude-program
-                        (clodhopper--claude-dir)))
+(defvar clodhopper-permission-modes
+  '("acceptEdits" "auto" "bypassPermissions" "manual" "dontAsk" "plan")
+  "Claude Code's permission modes (claude --permission-mode).")
+
+(defun clodhopper--claude-command (&optional name mode resume)
+  "The command line starting Claude Code: named NAME (its display name,
+as in the tab), in permission MODE, resuming session id RESUME."
+  (when (and mode (not (member mode clodhopper-permission-modes)))
+    (error "Permission mode must be one of %s, not %S"
+           (string-join clodhopper-permission-modes ", ") mode))
+  (mapconcat #'identity
+             (delq nil (list clodhopper-claude-program
+                             (and resume (concat "--resume " (shell-quote-argument resume)))
+                             (and name (concat "--name " (shell-quote-argument name)))
+                             (and mode (concat "--permission-mode " mode))))
+             " "))
+
+(defvar-local clodhopper--permission-mode nil
+  "The session's permission mode, as started or as its hooks report it.")
+(put 'clodhopper--permission-mode 'permanent-local t)
+
+(defcustom clodhopper-claude-permission-mode nil
+  "The permission mode for Claude Code sessions Clodhopper starts, e.g.
+\"auto\" (see `clodhopper-permission-modes'); nil for Claude Code's own
+default.  `clod claude --mode', or the mode of the session running it,
+takes precedence."
+  :type '(choice (const :tag "Claude Code's default" nil)
+                 (const "auto") (const "acceptEdits") (const "plan")
+                 (const "manual") (const "dontAsk") (const "bypassPermissions"))
+  :group 'clodhopper)
+
+(defun clodhopper--make-claude (&optional name mode)
+  "Start a Claude Code session in a new dock tab, called NAME (also its
+name in Claude Code), in permission MODE (or
+`clodhopper-claude-permission-mode')."
+  (let ((mode (or mode clodhopper-claude-permission-mode)))
+    (with-current-buffer
+        (clodhopper--terminal 'claude (or name clodhopper-claude-buffer)
+                              (clodhopper--claude-command name mode)
+                              (clodhopper--claude-dir))
+      (when mode (setq clodhopper--permission-mode mode))
+      (current-buffer))))
 
 (defun clodhopper-claude-code ()
   "Show or hide Claude Code, in the dock, with the last session used.
@@ -353,17 +392,28 @@ not the scrollback above it."
       (forward-line (- rows))
       (search-forward text nil t))))
 
+(defvar-local clodhopper--pending nil
+  "Input waiting for the program to be ready: `waiting', then nil once
+sent, or `failed' if it never was.")
+
 (defun clodhopper--when-ready (buffer function tries)
   "Call FUNCTION in terminal BUFFER once its program is ready for input.
-Check up to TRIES more times (5 a second); return nil if it never is."
-  (when (and (buffer-live-p buffer)
-             (process-live-p (get-buffer-process buffer)))
+Check up to TRIES more times (5 a second).  Meanwhile the buffer's
+`clodhopper--pending' is `waiting'; then nil, or `failed' if the
+program never was ready."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer (setq clodhopper--pending 'waiting))
     (cond
+     ((not (process-live-p (get-buffer-process buffer)))
+      (with-current-buffer buffer (setq clodhopper--pending 'failed)))
      ((clodhopper--ready-p buffer)
-      (with-current-buffer buffer (funcall function))
+      (with-current-buffer buffer
+        (funcall function)
+        (setq clodhopper--pending nil))
       t)
      ((> tries 0)
-      (run-at-time 0.2 nil #'clodhopper--when-ready buffer function (1- tries))))))
+      (run-at-time 0.2 nil #'clodhopper--when-ready buffer function (1- tries)))
+     (t (with-current-buffer buffer (setq clodhopper--pending 'failed))))))
 
 (defun clodhopper--paste (buffer text tries)
   "Paste TEXT into the terminal in BUFFER once the program is ready.

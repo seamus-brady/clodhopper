@@ -11,9 +11,12 @@ file so nothing needs quoting, and prints the reply as JSON.
                                              show text as a read-only tab
   clod terminal NAME [--dir DIR] [--focus] [-- COMMAND...]
                                              a terminal tab in the dock
-  clod claude NAME [--enter] [--focus] [< prompt]
-                                             a new Claude Code session
-  clod send NAME [--enter] < text            type text into a terminal tab
+  clod claude NAME [--mode MODE] [--enter [--wait]] [--focus] [< prompt]
+                                             a new Claude Code session, named NAME;
+                                             in MODE, or else the caller's mode
+  clod send NAME [--enter [--wait]] < text   type text into a terminal tab
+  clod status NAME                           a tab's state (a session: working,
+                                             waiting, done; its mode and turns)
   clod read NAME                             print a tab's text (unsaved changes too)
   clod selection                             what Seamus is looking at, and his selection
   clod focus NAME                            select a tab
@@ -27,10 +30,12 @@ file so nothing needs quoting, and prints the reply as JSON.
                                              workspace's .claude/settings.json)
 
 Exit status: 0 ok, 1 the editor refused (the reason is printed),
-2 bad arguments, 3 Emacs didn't answer (it may be busy or frozen).
+2 bad arguments, 3 Emacs didn't answer (it may be busy or frozen),
+4 --wait timed out before the reply.
 """
 
 import argparse
+import time
 import json
 import os
 import shlex
@@ -87,10 +92,23 @@ def hook(args):
     TIMEOUT = 2
     try:
         call({"op": "hook", "event": args[0], "session": session,
-              "claude_id": data.get("session_id")})
+              "claude_id": data.get("session_id"),
+              "permission_mode": data.get("permission_mode")})
     except SystemExit:
         pass
     return 0
+
+
+def wait_for(name, done, timeout):
+    """Poll the status of tab NAME until DONE(status) or TIMEOUT seconds."""
+    end = time.time() + timeout
+    status = {}
+    while time.time() < end:
+        status = call({"op": "status", "name": name})
+        if not status.get("ok") or done(status):
+            return status
+        time.sleep(0.5)
+    return status
 
 
 def stdin_text():
@@ -124,12 +142,22 @@ def main(argv):
 
     s = sub.add_parser("claude", help="a new Claude Code session")
     s.add_argument("name")
+    s.add_argument("--mode", help="permission mode (auto, manual, plan, acceptEdits, ...); "
+                                  "default: the mode of the session running clod")
     s.add_argument("--enter", action="store_true", help="send the prompt (stdin), not just paste it")
+    s.add_argument("--wait", action="store_true",
+                   help="with --enter: wait for the reply (its turn finished, or it needs Seamus)")
+    s.add_argument("--timeout", type=float, default=900, help="seconds --wait waits (900)")
     s.add_argument("--focus", action="store_true")
 
     s = sub.add_parser("send", help="type text (stdin) into a terminal tab")
     s.add_argument("name")
     s.add_argument("--enter", action="store_true", help="then press Return")
+    s.add_argument("--wait", action="store_true",
+                   help="with --enter, to a session: wait for the reply")
+    s.add_argument("--timeout", type=float, default=900, help="seconds --wait waits (900)")
+
+    sub.add_parser("status", help="a tab's state").add_argument("name")
 
     sub.add_parser("focus", help="select a tab").add_argument("name")
 
@@ -196,9 +224,12 @@ def main(argv):
                    command=(cmd[0] if len(cmd) == 1 else shlex.join(cmd)) if cmd else None)
     elif a.op == "claude":
         text = stdin_text()
-        req.update(name=a.name, focus=a.focus, enter=a.enter, text=text or None)
+        req.update(name=a.name, focus=a.focus, enter=a.enter, text=text or None,
+                   mode=a.mode, caller=os.environ.get("CLODHOPPER_SESSION"))
     elif a.op == "send":
         req.update(name=a.name, enter=a.enter, text=stdin_text())
+    elif a.op == "status":
+        req.update(name=a.name)
     elif a.op in ("focus", "read"):
         req.update(name=a.name)
     elif a.op == "close":
@@ -214,11 +245,34 @@ def main(argv):
     elif a.op == "eval":
         req.update(text=stdin_text())
 
+    turns = None
+    if a.op == "send" and a.wait:
+        before = call({"op": "status", "name": a.name})
+        turns = before.get("turns", 0) if before.get("ok") else 0
+
     reply = call(req)
     if not reply.get("ok"):
         print("clod: %s" % reply.get("error", "failed"), file=sys.stderr)
         return 1
     reply.pop("ok", None)
+
+    if a.op == "claude" and req.get("text"):
+        # the session takes a few seconds to start: wait until the
+        # prompt has really been delivered, so a reader sees it
+        status = wait_for(reply["name"], lambda st: st.get("pending") in (False, "failed"), 120)
+        if status.get("pending") == "failed":
+            print("clod: Claude Code never became ready; the prompt wasn't sent", file=sys.stderr)
+            return 1
+        turns = 0
+    if a.op in ("claude", "send") and getattr(a, "wait", False) and getattr(a, "enter", False):
+        # wait for the reply: the session's turn finished, or it needs Seamus
+        status = wait_for(reply["name"], lambda st: st.get("turns", 0) > turns
+                          or st.get("running") is False, a.timeout)
+        reply["state"] = status.get("state")
+        if not (status.get("turns", 0) > turns):
+            print("clod: no reply yet after %gs" % a.timeout, file=sys.stderr)
+            print(json.dumps(reply, indent=2))
+            return 4
     if a.op == "eval":
         print(reply.get("value", ""))
     elif a.op == "read":

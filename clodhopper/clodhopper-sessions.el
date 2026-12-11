@@ -30,6 +30,14 @@
   "Claude Code's id for the session in this tab, for `claude --resume'.")
 (put 'clodhopper--claude-id 'permanent-local t)
 
+(defvar-local clodhopper--state nil
+  "What the session is doing, from its hooks: `starting', `working',
+`waiting' (needs Seamus) or `done' (finished its turn).")
+
+(defvar-local clodhopper--turns 0
+  "How many turns the session has finished (or stopped to ask), so
+`clod --wait' can tell when the next one is over.")
+
 (defvar-local clodhopper--resumable nil
   "Non-nil once the session has had a prompt: Claude Code only keeps
 (and so can only resume) sessions with a conversation.")
@@ -49,13 +57,24 @@
   "Non-nil if Seamus is looking at BUFFER: it's in the selected window."
   (eq buffer (window-buffer (selected-window))))
 
-(defun clodhopper-session-event (id event &optional claude-id)
+(defun clodhopper-session-event (id event &optional claude-id mode)
   "Claude Code in the terminal with id ID reached EVENT (a hook name:
 SessionStart, UserPromptSubmit, Notification or Stop).  CLAUDE-ID is
-its session id.  Marks or unmarks the tab, and remembers the session."
+its session id, MODE its permission mode.  Marks or unmarks the tab,
+and remembers the session."
   (let ((buffer (clodhopper--find-session id)))
     (when buffer
       (with-current-buffer buffer
+        (when (member mode clodhopper-permission-modes)
+          (setq clodhopper--permission-mode mode))
+        (setq clodhopper--state (pcase event
+                                  ("SessionStart" 'starting)
+                                  ("UserPromptSubmit" 'working)
+                                  ("Notification" 'waiting)
+                                  ("Stop" 'done)
+                                  (_ clodhopper--state)))
+        (when (member event '("Stop" "Notification"))
+          (setq clodhopper--turns (1+ clodhopper--turns)))
         (when (and claude-id (not (equal claude-id "")))
           (unless (equal claude-id clodhopper--claude-id)
             ;; a new session in this tab (e.g. after /clear): no
@@ -136,6 +155,7 @@ oldest tab first."
                               (with-current-buffer b
                                 (list :name (buffer-name)
                                       :id clodhopper--claude-id
+                                      :mode clodhopper--permission-mode
                                       :dir default-directory)))
                             (clodhopper--open-sessions))))
       (make-directory (file-name-directory clodhopper-sessions-file) t)
@@ -170,7 +190,8 @@ closed, as dock tabs with their names, without opening the dock."
                                     (buffer-list))))
             (let ((buffer (clodhopper--terminal
                            'claude (plist-get session :name)
-                           (concat clodhopper-claude-program " --resume " id)
+                           (clodhopper--claude-command (plist-get session :name)
+                                                       (plist-get session :mode) id)
                            (if (and dir (file-directory-p dir)) dir (clodhopper--claude-dir)))))
               (with-current-buffer buffer
                 (setq clodhopper--claude-id id

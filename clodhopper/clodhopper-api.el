@@ -121,6 +121,11 @@ or nil if it is a tab there but not shown (see
          ,@(when (buffer-file-name buffer)
              `((file . ,(buffer-file-name buffer))
                (unsaved . ,(if (buffer-modified-p buffer) t :json-false))))
+         ,@(when (eq (buffer-local-value 'clodhopper--kind buffer) 'claude)
+             (with-current-buffer buffer
+               `((state . ,(if clodhopper--state (symbol-name clodhopper--state) "unknown"))
+                 (permission_mode . ,(or clodhopper--permission-mode :json-false))
+                 (claude_id . ,(or clodhopper--claude-id :json-false)))))
          (visible . ,(if (get-buffer-window buffer) t :json-false))
          (selected . ,(if (eq buffer (window-buffer (selected-window))) t :json-false))))
      (if (window-live-p window)
@@ -202,14 +207,17 @@ In the dock if :dock, else the editor.  :mode is diff, markdown or text."
     `((name . ,(buffer-name buffer)))))
 
 (defun clodhopper-api-claude (args)
-  "Start a Claude Code session in a dock tab called :name.
-If :text is given it is pasted in once Claude Code is ready, and sent
-only if :enter."
+  "Start a Claude Code session in a dock tab called :name (also its name
+in Claude Code), in permission :mode, or else the mode of the session
+calling (:caller, its CLODHOPPER_SESSION).  If :text is given it is
+pasted in once Claude Code is ready, and sent only if :enter; `clod'
+waits for that (see `clodhopper-api-status')."
   (clodhopper--check-claude)
-  (let ((buffer (clodhopper--make-claude))
-        (text (plist-get args :text)))
-    (when (plist-get args :name)
-      (with-current-buffer buffer (rename-buffer (plist-get args :name) t)))
+  (let* ((caller (clodhopper--find-session (plist-get args :caller)))
+         (mode (or (plist-get args :mode)
+                   (and caller (buffer-local-value 'clodhopper--permission-mode caller))))
+         (buffer (clodhopper--make-claude (plist-get args :name) mode))
+         (text (plist-get args :text)))
     (when text
       (clodhopper--when-ready buffer
                               (lambda ()
@@ -218,6 +226,21 @@ only if :enter."
                               clodhopper--claude-start-checks))
     (clodhopper-api--show buffer (plist-get args :focus))
     `((name . ,(buffer-name buffer)))))
+
+(defun clodhopper-api-status (args)
+  "The state of the terminal tab :name: whether input is still waiting
+to be sent (`pending'), and for a Claude Code session what it is doing
+(`state'), how many turns it has finished (`turns') and its mode."
+  (let ((buffer (clodhopper-api--tab (plist-get args :name))))
+    (with-current-buffer buffer
+      `((name . ,(buffer-name))
+        (running . ,(if (process-live-p (get-buffer-process buffer)) t :json-false))
+        (pending . ,(if clodhopper--pending (symbol-name clodhopper--pending) :json-false))
+        ,@(when (eq clodhopper--kind 'claude)
+            `((state . ,(if clodhopper--state (symbol-name clodhopper--state) "unknown"))
+              (turns . ,clodhopper--turns)
+              (permission_mode . ,(or clodhopper--permission-mode :json-false))
+              (claude_id . ,(or clodhopper--claude-id :json-false))))))))
 
 (defun clodhopper-api-send (args)
   "Type :text into the terminal tab :name; press Return if :enter."
@@ -251,11 +274,15 @@ terminal or Claude Code session only with :force."
     '((closed . t))))
 
 (defun clodhopper-api-read (args)
-  "The text of the tab :name, including unsaved changes."
+  "The text of the tab :name, including unsaved changes, without the
+blank lines a terminal's screen ends with."
   (let ((buffer (clodhopper-api--tab (plist-get args :name))))
     (with-current-buffer buffer
-      `((name . ,(buffer-name buffer))
-        (text . ,(buffer-substring-no-properties (point-min) (point-max)))))))
+      (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+        `((name . ,(buffer-name buffer))
+          (text . ,(if (string-match "[ \t\n]+\\'" text)
+                       (concat (substring text 0 (match-beginning 0)) "\n")
+                     text)))))))
 
 (defun clodhopper-api-selection (_args)
   "What Seamus is looking at in the editor: the tab, its file, the
@@ -335,7 +362,7 @@ of the last."
 CLODHOPPER_SESSION), with Claude's session id :claude_id.  Used by
 `clod hook', which Claude Code's hooks run."
   (clodhopper-session-event (plist-get args :session) (plist-get args :event)
-                            (plist-get args :claude_id))
+                            (plist-get args :claude_id) (plist-get args :permission_mode))
   '((handled . t)))
 
 ;;; Running requests from `clod'

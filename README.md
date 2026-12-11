@@ -53,6 +53,8 @@ The workspace's `CLAUDE.md` tells Claude how to use the bench (clone there, work
 
 **Needs you.** A Claude Code tab gets a **●** when its session needs you (a permission question, or waiting for input) or has finished, while you're looking at something else; it goes when you look at the tab. **Sessions come back.** The sessions open when Emacs closes are reopened at the next start (`claude --resume`), as dock tabs with their names; Clod > **Reopen Claude Sessions at Start-up** turns that off. Both work through Claude Code's hooks, set in the workspace's `.claude/settings.json` (and the setup command's starter workspace): each runs `clod hook`, which tells Emacs which tab it is and what happened.
 
+Sessions Clodhopper starts use Claude Code's default permission mode; set `clodhopper-claude-permission-mode` (e.g. to `"auto"`) to change that. `clod claude` sessions take the mode of the session that starts them.
+
 Clod > **Load Claude's Tools at Start-up** turns loading those tools on or off. Starting Emacs with `CLODHOPPER_NO_TOOLS=1` skips them once, for example if one breaks start-up.
 
 Claude can also shape the editor it runs in. It reaches the running Emacs with `emacsclient`, to look around and show you things, and it keeps the Emacs tools it writes in `workspace/emacs/`. Clodhopper loads them at start-up, skipping (with a warning) any that fail.
@@ -66,7 +68,9 @@ clod tabs                                    # what's open, in the editor and th
 clod open src/app.py:42                      # open a file at a line
 git diff | clod show "Changes" --diff        # show text as a read-only tab (--dock for the dock)
 clod terminal "Tests" -- npm test            # a terminal tab in the dock, running a command
-clod claude "Claude: docs" < prompt.txt      # another Claude Code session
+clod claude "Claude: docs" < prompt.txt      # another Claude Code session (named, in your mode)
+clod send "Claude: docs" --enter --wait <<< "Next"   # message it and wait for the reply
+clod status NAME                             # a session's state: working, waiting, done
 clod send NAME --enter <<< "make"            # type into a terminal tab
 clod read NAME                               # a tab's text, unsaved changes too
 clod selection                               # what you're looking at, and your selection

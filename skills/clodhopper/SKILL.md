@@ -47,8 +47,11 @@ clod show "Test output" --dock < log.txt     # in the dock instead
 clod terminal "Tests" --dir ~/Clod/bench/api -- npm test   # a dock tab running a command
 clod claude "Claude: docs" < prompt.txt      # another session; the prompt is pasted, not sent
 clod claude "Claude: docs" --enter < prompt.txt            # ...and sent
+clod claude "Claude: docs" --enter --wait < prompt.txt     # ...and wait for its reply
+clod status "Claude: docs"                   # starting / working / waiting / done, mode, turns
 clod send "Tests" --enter <<< "npm test"     # type into a terminal tab
-clod read NAME                               # a tab's text, unsaved changes too
+clod send "Claude: docs" --enter --wait <<< "Now the tests"   # message a session, wait for the reply
+clod read NAME                               # a tab's text, unsaved changes too (trailing blank lines dropped)
 clod selection                               # what Seamus is looking at, and what he has selected
 clod focus NAME | clod rename NAME NEW
 clod close NAME [--force]                    # --force for a running terminal or session
@@ -58,12 +61,21 @@ clod message "Done: 3 files changed"         # a message at the bottom of Emacs
 echo '(buffer-list)' | clod eval             # anything else: Emacs Lisp
 ```
 
+Sessions you start with `clod claude NAME` are called NAME in Claude Code
+too (its prompt box, /resume, the list of sessions you can message), so the
+tab name and the session name match. They run in your own permission mode,
+once your session has sent a prompt (or `--mode auto|manual|plan|...`).
+`clod claude` returns once the prompt is really in the session; with
+`--enter --wait` it returns when the reply is done (or the session needs
+Seamus): then `clod read NAME`. Don't send a prompt twice: check
+`clod status` first.
+
 `clod hook EVENT` is for Claude Code's hooks (the workspace's settings run
 it), not for you to call. Images Seamus pastes in arrive as file paths on the
 bench (`~/Clod/bench/images/`): read them with the Read tool.
 
 Exit codes: 0 ok, 1 refused (the reason is printed), 2 bad arguments, 3 Emacs
-didn't answer (it may be busy or frozen). After a 3, Emacs may still carry out
+didn't answer (it may be busy or frozen), 4 `--wait` timed out before the reply. After a 3, Emacs may still carry out
 the request later: check with `clod tabs` before retrying, and tell Seamus
 rather than retrying in a loop.
 

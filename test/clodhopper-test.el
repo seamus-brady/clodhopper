@@ -897,7 +897,10 @@ tabs with their names, without opening the dock."
                        (current-buffer)))))
           (clodhopper-reopen-sessions))
         ;; only the safe id; the odd one is skipped
-        (should (equal started '((claude "Claude: web" "/bin/cat --resume id-web" "/tmp/"))))
+        (should (equal started `((claude "Claude: web"
+                                         ,(concat "/bin/cat --resume id-web --name "
+                                                  (shell-quote-argument "Claude: web"))
+                                         "/tmp/"))))
         (should-not (mousemacs-dock-window))
         (should (memq (get-buffer "Claude: web") (mousemacs--dock-buffers)))
         (kill-buffer "Claude: web"))
@@ -928,6 +931,67 @@ Clodhopper terminal, so Claude Code's hooks never fail."
        ;; nothing on the clipboard: a clear message
        (cl-letf (((symbol-function 'clodhopper--save-clipboard-image) #'ignore))
          (should-error (clodhopper-paste-image) :type 'user-error))))))
+
+;;;; Environment test fixes: names, modes, waiting, read
+
+(defun clodhopper-test-fake-claude ()
+  "A stand-in for claude that ignores its options (cat would exit on them)."
+  (let ((file (make-temp-file "fake-claude")))
+    (with-temp-file file (insert "#!/bin/sh\nexec cat\n"))
+    (set-file-modes file #o755)
+    file))
+
+(ert-deftest clodhopper-test-claude-command ()
+  "Sessions get the tab's name and a permission mode on the command line."
+  (let ((clodhopper-claude-program "claude"))
+    (should (equal (clodhopper--claude-command) "claude"))
+    (should (equal (clodhopper--claude-command "Claude: web" "auto")
+                   (concat "claude --name " (shell-quote-argument "Claude: web")
+                           " --permission-mode auto")))
+    (should-error (clodhopper--claude-command nil "yolo; rm -rf ~"))))
+
+(ert-deftest clodhopper-test-default-permission-mode ()
+  "clodhopper-claude-permission-mode applies to every session started."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program (clodhopper-test-fake-claude))
+          (clodhopper-claude-permission-mode "auto"))
+      (clodhopper-claude-code)
+      (should (string-match-p "--permission-mode auto\\'"
+                              (car (last (process-command (get-buffer-process (current-buffer)))))))
+      (should (equal clodhopper--permission-mode "auto")))))
+
+(ert-deftest clodhopper-test-api-claude-mode-and-delivery ()
+  "clod claude names the session, inherits the caller's mode, and says
+when its prompt has been delivered."
+  (clodhopper-test-with-api
+   (let ((clodhopper-claude-program (clodhopper-test-fake-claude))
+         (clodhopper--claude-start-checks 50)
+         started)
+     (clodhopper-claude-code)
+     (let ((caller (current-buffer)))
+       (with-current-buffer caller (setq clodhopper--permission-mode "auto"))
+       (cl-letf (((symbol-function 'clodhopper--ready-p) #'always))
+         (let ((reply (clodhopper-test-api "claude" :name "clod-test-helper" :text "hi"
+                                           :caller (buffer-local-value 'clodhopper--id caller))))
+           (setq started (get-buffer (alist-get 'name reply)))))
+       (should (string-match-p "--name clod-test-helper --permission-mode auto"
+                               (car (last (process-command (get-buffer-process started))))))
+       (let ((status (clodhopper-test-api "status" :name "clod-test-helper")))
+         (should (equal (alist-get 'pending status) nil))       ; delivered
+         (should (equal (alist-get 'permission_mode status) "auto"))
+         (should (equal (alist-get 'turns status) 0)))
+       ;; turns count finished replies, for --wait
+       (clodhopper-session-event (buffer-local-value 'clodhopper--id started) "Stop")
+       (should (equal (alist-get 'turns (clodhopper-test-api "status" :name "clod-test-helper")) 1))
+       ;; an unknown mode is refused
+       (should-not (alist-get 'ok (clodhopper-test-api "claude" :name "clod-test-x" :mode "yolo")))))))
+
+(ert-deftest clodhopper-test-api-read-trims-blank-lines ()
+  (clodhopper-test-with-api
+   (with-current-buffer (get-buffer-create "clod-test-screen")
+     (insert "❯ hello\n\n\n   \n\n"))
+   (should (equal (alist-get 'text (clodhopper-test-api "read" :name "clod-test-screen"))
+                  "❯ hello\n"))))
 
 ;;;; Setting up a new machine
 
