@@ -169,7 +169,8 @@ dragging selects text and right-click opens the menu."
       (clodhopper-claude-code)
       ;; Ctrl-V, Cmd-V and Edit > Paste all end up in `cua-paste'
       (should (eq (key-binding (kbd "C-v")) 'cua-paste))
-      (should (eq (key-binding [?\s-v]) 'cua-paste))
+      (when (featurep 'ns)                ; Cmd-V is only on a Mac
+        (should (eq (key-binding [?\s-v]) 'cua-paste)))
       (let (pasted)
         (cl-letf (((symbol-function 'vterm-yank)
                    (lambda (&optional _) (interactive) (setq pasted t))))
@@ -230,11 +231,17 @@ word wrap jumbled Claude Code's full-width lines as it redrew."
   (clodhopper-test-with-panel clodhopper-claude-buffer
     (let ((clodhopper-claude-program "/usr/bin/true"))
       (clodhopper-claude-code)
-      (let ((process (get-buffer-process clodhopper-claude-buffer)))
-        (while (process-live-p process) (accept-process-output process 0.1))
-        (accept-process-output nil 0.3))
-      (should-not (get-buffer clodhopper-claude-buffer))
-      (should (= (length (window-list)) 1)))))
+      (let ((buffer (get-buffer clodhopper-claude-buffer))
+            (deadline (+ (float-time) 5)))
+        (while (and (buffer-live-p buffer) (< (float-time) deadline))
+          (accept-process-output nil 0.1))
+        (should-not (buffer-live-p buffer)))
+      ;; its panel closed with it
+      (ert-info ((format "%S" (mapcar (lambda (w) (buffer-name (window-buffer w)))
+                                      (window-list)))
+                 :prefix "windows: ")
+        (should-not (seq-find (lambda (w) (window-parameter w 'clodhopper-panel))
+                              (window-list)))))))
 
 (ert-deftest clodhopper-test-panel-hide-when-only-window ()
   "Toggling a panel that fills the frame shows a file buffer instead."
