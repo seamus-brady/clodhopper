@@ -39,6 +39,10 @@ Claude Code sessions and the terminal are tabs in the Mousemacs **dock**, below 
 
 The first time Claude Code runs in a folder it asks whether you trust the folder. Send to Claude Code waits for you to answer before pasting.
 
+## Colours
+
+Clodhopper uses its own theme, `clodhopper-terminal` (`themes/`): black text on pale yellow, with a darker yellow selection, the colours of Seamus's macOS Terminal profile. Terminals use macOS Terminal's standard colours, which stay readable on yellow; Claude Code's light theme suits it. Choose another theme with Options > Customize Emacs > Custom Themes, or set `mousemacs-theme` in `init.el`.
+
 ## Claude's folder
 
 Claude Code works from its own folder, `~/Clod` (set `clodhopper-clod-dir` to change it):

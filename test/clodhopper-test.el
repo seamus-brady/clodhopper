@@ -20,7 +20,7 @@
   (should (equal custom-file (expand-file-name "custom.el" user-emacs-directory)))
   ;; the Mousemacs base is all there
   (should global-tab-line-mode)
-  (should (memq 'mousemacs-default custom-enabled-themes)))
+  (should (memq 'clodhopper-terminal custom-enabled-themes)))
 
 (ert-deftest clodhopper-test-menus ()
   "The Clod menu is in the menu bar, and Send to Claude Code is in the Edit menu."
@@ -995,6 +995,22 @@ when its prompt has been delivered."
      (insert "❯ hello\n\n\n   \n\n"))
    (should (equal (alist-get 'text (clodhopper-test-api "read" :name "clod-test-screen"))
                   "❯ hello\n"))))
+
+;;;; The theme
+
+(ert-deftest clodhopper-test-theme ()
+  "The Terminal colours: black on pale yellow, readable terminal colours."
+  (should (custom-theme-enabled-p 'clodhopper-terminal))
+  (should-not (custom-theme-enabled-p 'mousemacs-default))
+  (let ((attr (lambda (face key)
+                ;; the theme's spec for FACE: ((t (:key value ...)))
+                (plist-get (cadr (car (cadr (assq 'clodhopper-terminal
+                                                  (get face 'theme-face)))))
+                           key))))
+    (should (equal (funcall attr 'default :background) "#fef49c"))
+    (should (equal (funcall attr 'region :background) "#bfb875"))
+    ;; yellow text is a darker yellow, so it shows on the background
+    (should (equal (funcall attr 'term-color-yellow :foreground) "#999900"))))
 
 ;;;; Setting up a new machine
 
