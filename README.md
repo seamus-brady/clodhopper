@@ -60,7 +60,7 @@ git diff | clod show "Changes" --diff        # show text as a read-only tab (--d
 clod terminal "Tests" -- npm test            # a terminal tab in the dock, running a command
 clod claude "Claude: docs" < prompt.txt      # another Claude Code session
 clod send NAME --enter <<< "make"            # type into a terminal tab
-clod focus|close NAME, clod move NAME dock|editor, clod rename NAME NEW
+clod focus|close NAME, clod move NAME dock|editor [--focus], clod rename NAME NEW
 clod dock show|hide|bottom|right
 clod message TEXT
 echo '(emacs-version)' | clod eval           # anything else, in Emacs Lisp
