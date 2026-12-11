@@ -304,11 +304,14 @@ as in the tab), in permission MODE, resuming session id RESUME."
   "The session's permission mode, as started or as its hooks report it.")
 (put 'clodhopper--permission-mode 'permanent-local t)
 
-(defcustom clodhopper-claude-permission-mode nil
-  "The permission mode for Claude Code sessions Clodhopper starts, e.g.
-\"auto\" (see `clodhopper-permission-modes'); nil for Claude Code's own
-default.  `clod claude --mode', or the mode of the session running it,
-takes precedence."
+(defcustom clodhopper-claude-permission-mode "auto"
+  "The permission mode for Claude Code sessions Clodhopper starts (see
+`clodhopper-permission-modes'); nil for Claude Code's own default,
+which asks before each edit and command.  Auto mode lets a session
+work without stopping to ask, with Claude Code's safety check
+reviewing each action.  `clod claude --mode', or the mode of the
+session running it, takes precedence.  Shift+Tab in a session changes
+its mode."
   :type '(choice (const :tag "Claude Code's default" nil)
                  (const "auto") (const "acceptEdits") (const "plan")
                  (const "manual") (const "dontAsk") (const "bypassPermissions"))

@@ -53,7 +53,7 @@ The workspace's `CLAUDE.md` tells Claude how to use the bench (clone there, work
 
 **Needs you.** A Claude Code tab gets a **●** when its session needs you (a permission question, or waiting for input) or has finished, while you're looking at something else; it goes when you look at the tab. **Sessions come back.** The sessions open when Emacs closes are reopened at the next start (`claude --resume`), as dock tabs with their names; Clod > **Reopen Claude Sessions at Start-up** turns that off. Both work through Claude Code's hooks, set in the workspace's `.claude/settings.json` (and the setup command's starter workspace): each runs `clod hook`, which tells Emacs which tab it is and what happened.
 
-Sessions Clodhopper starts use Claude Code's default permission mode; set `clodhopper-claude-permission-mode` (e.g. to `"auto"`) to change that. `clod claude` sessions take the mode of the session that starts them.
+Sessions Clodhopper starts run in Claude Code's **auto** mode: they work without stopping to ask, and Claude Code's safety check reviews each action. Set `clodhopper-claude-permission-mode` to `nil` for Claude Code's default, which asks before each edit and command; Shift+Tab in a session changes its mode. `clod claude` sessions take the mode of the session that starts them.
 
 Clod > **Load Claude's Tools at Start-up** turns loading those tools on or off. Starting Emacs with `CLODHOPPER_NO_TOOLS=1` skips them once, for example if one breaks start-up.
 

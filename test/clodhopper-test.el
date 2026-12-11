@@ -943,6 +943,9 @@ Clodhopper terminal, so Claude Code's hooks never fail."
 
 (ert-deftest clodhopper-test-claude-command ()
   "Sessions get the tab's name and a permission mode on the command line."
+  ;; Clodhopper's own default (the sandbox turns it off)
+  (should (equal (eval (car (get 'clodhopper-claude-permission-mode 'standard-value)) t)
+                 "auto"))
   (let ((clodhopper-claude-program "claude"))
     (should (equal (clodhopper--claude-command) "claude"))
     (should (equal (clodhopper--claude-command "Claude: web" "auto")

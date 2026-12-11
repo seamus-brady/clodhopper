@@ -52,9 +52,12 @@
 (package-initialize)
 
 ;; never touch the real ~/Clod (not even Claude's tools, which init loads),
-;; and never reopen saved Claude Code sessions
+;; and never reopen saved Claude Code sessions.  No permission mode
+;; either: tests stand cat in for claude, and cat takes no options.
 (defvar clodhopper-reopen-sessions)
 (setq clodhopper-reopen-sessions nil)
+(defvar clodhopper-claude-permission-mode)
+(setq clodhopper-claude-permission-mode nil)
 (defvar clodhopper-clod-dir)
 (setq clodhopper-clod-dir (expand-file-name "no-clod/" clodhopper-test-home))
 
