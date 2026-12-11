@@ -2,13 +2,14 @@
 
 ;;; Commentary:
 ;;
-;; A terminal panel at the bottom of the frame, and a Claude Code panel
-;; on the right.  Both use eat, a terminal written in Emacs Lisp (no
+;; A terminal panel below the file windows, and a Claude Code panel on
+;; the right.  Both use eat, a terminal written in Emacs Lisp (no
 ;; compiling needed), so full-screen programs like Claude Code work.
 
 ;;; Code:
 
 (require 'project)
+(require 'clodhopper-panel)
 
 (use-package eat :ensure t)
 (require 'eat)
@@ -27,42 +28,43 @@
   (let ((project (project-current)))
     (if project (project-root project) default-directory)))
 
-(defun clodhopper--toggle-panel (buffer-name side size start)
-  "Hide the panel showing BUFFER-NAME, or show it on SIDE.
-SIZE is the window height or width.  START is called to make the
-buffer when it has no running terminal; it must return the buffer."
-  (let ((window (get-buffer-window buffer-name)))
-    (if window
-        (delete-window window)
-      (let* ((buffer (get-buffer buffer-name))
-             (buffer (if (and buffer (get-buffer-process buffer))
-                         buffer
-                       (funcall start))))
-        (select-window
-         (display-buffer-in-side-window
-          buffer `((side . ,side)
-                   (,(if (memq side '(left right)) 'window-width 'window-height)
-                    . ,size))))))))
+;; In a terminal, Ctrl keys go to the program running in it (Ctrl-A,
+;; Ctrl-E, Ctrl-R... in the shell and Claude Code), not to the
+;; Mousemacs shortcuts.  Click another window to leave the terminal.
+(defun clodhopper--terminal-keys ()
+  (setq-local override-global-mode nil))
+(add-hook 'eat-mode-hook #'clodhopper--terminal-keys)
+
+;; close the panel when the program in it exits
+(defun clodhopper--terminal-exited (process)
+  (let ((buffer (process-buffer process)))
+    (when (and (buffer-live-p buffer)
+               (string-prefix-p "*clodhopper-" (buffer-name buffer)))
+      (clodhopper-panel-hide buffer)
+      (let ((kill-buffer-query-functions nil))
+        (kill-buffer buffer)))))
+(add-hook 'eat-exit-hook #'clodhopper--terminal-exited)
+
+(defun clodhopper--terminal (name program)
+  "Start PROGRAM in a terminal buffer *NAME*, in the current project."
+  (let ((default-directory (clodhopper--project-dir)))
+    (eat-make name program)))
 
 (defun clodhopper-terminal-toggle ()
-  "Show or hide the terminal panel at the bottom of the frame."
+  "Show or hide the terminal panel below the file windows."
   (interactive)
-  (clodhopper--toggle-panel
-   "*clodhopper-terminal*" 'bottom 0.3
-   (lambda ()
-     (let ((default-directory (clodhopper--project-dir)))
-       (eat-make "clodhopper-terminal" (clodhopper--shell))))))
+  (clodhopper-panel-toggle
+   "*clodhopper-terminal*" 'below 0.3
+   (lambda () (clodhopper--terminal "clodhopper-terminal" (clodhopper--shell)))))
 
 (defun clodhopper-claude-code ()
   "Show or hide Claude Code in a panel on the right, in the current project."
   (interactive)
   (unless (executable-find clodhopper-claude-program)
     (user-error "Claude Code isn't installed: see https://claude.com/claude-code"))
-  (clodhopper--toggle-panel
+  (clodhopper-panel-toggle
    "*clodhopper-claude*" 'right 0.45
-   (lambda ()
-     (let ((default-directory (clodhopper--project-dir)))
-       (eat-make "clodhopper-claude" clodhopper-claude-program)))))
+   (lambda () (clodhopper--terminal "clodhopper-claude" clodhopper-claude-program))))
 
 (provide 'clodhopper-terminal)
 

@@ -11,6 +11,7 @@
 ;;; Code:
 
 (require 'auth-source)
+(require 'clodhopper-panel)
 
 (use-package gptel :ensure t)
 (require 'gptel)
@@ -62,8 +63,7 @@
       (when text
         (unless (bolp) (insert "\n"))
         (insert text)))
-    (pop-to-buffer buffer '((display-buffer-in-side-window)
-                            (side . right) (window-width . 0.4)))
+    (clodhopper-panel-show buffer 'right 0.4)
     buffer))
 
 (defun clodhopper-ask ()

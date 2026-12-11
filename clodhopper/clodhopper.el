@@ -14,6 +14,10 @@
   :group 'mousemacs
   :prefix "clodhopper-")
 
+;; don't pop up a *Warnings* window when packages are natively
+;; compiled in the background (the warnings are about package code)
+(setq native-comp-async-report-warnings-errors 'silent)
+
 (require 'clodhopper-ai)
 (require 'clodhopper-terminal)
 

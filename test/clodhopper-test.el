@@ -129,45 +129,167 @@
 
 ;;;; Panels
 
+(defmacro clodhopper-test-with-panel (buffer-name &rest body)
+  "Run BODY in a one-window frame, then kill BUFFER-NAME."
+  (declare (indent 1))
+  `(save-window-excursion
+     (delete-other-windows)
+     (unwind-protect (progn ,@body)
+       (let ((buffer (get-buffer ,buffer-name)))
+         (when buffer
+           (let ((kill-buffer-query-functions nil))
+             (kill-buffer buffer)))))))
+
+(defun clodhopper-test-file-window ()
+  "A window showing a file-ish buffer, not a panel."
+  (seq-find (lambda (w) (not (window-dedicated-p w))) (window-list)))
+
 (ert-deftest clodhopper-test-terminal-toggle ()
-  "The terminal panel opens at the bottom and closes again."
-  (save-window-excursion
-    (let ((explicit-shell-file-name "/bin/sh"))
-      (unwind-protect
-          (progn
-            (clodhopper-terminal-toggle)
-            (let ((window (get-buffer-window "*clodhopper-terminal*")))
-              (should window)
-              (should (eq (window-parameter window 'window-side) 'bottom))
-              (should (process-live-p
-                       (get-buffer-process "*clodhopper-terminal*"))))
-            (clodhopper-terminal-toggle)
-            (should-not (get-buffer-window "*clodhopper-terminal*")))
-        (let ((buffer (get-buffer "*clodhopper-terminal*")))
-          (when buffer
-            (let ((kill-buffer-query-functions nil))
-              (kill-buffer buffer))))))))
+  "The terminal panel opens below the file window and closes again."
+  (clodhopper-test-with-panel "*clodhopper-terminal*"
+    (let ((explicit-shell-file-name "/bin/sh")
+          (file-window (selected-window)))
+      (clodhopper-terminal-toggle)
+      (let ((window (get-buffer-window "*clodhopper-terminal*")))
+        (should window)
+        (should (eq window (selected-window)))
+        (should (eq (window-in-direction 'below file-window) window))
+        (should (process-live-p (get-buffer-process "*clodhopper-terminal*"))))
+      (clodhopper-terminal-toggle)
+      (should-not (get-buffer-window "*clodhopper-terminal*"))
+      (should (= (length (window-list)) 1)))))
 
 (ert-deftest clodhopper-test-claude-code-panel ()
   "Claude Code runs in the project directory, in a panel on the right."
-  (save-window-excursion
+  (clodhopper-test-with-panel "*clodhopper-claude*"
     (let ((clodhopper-claude-program "/bin/cat")
-          (default-directory temporary-file-directory))
+          (default-directory temporary-file-directory)
+          (file-window (selected-window)))
+      (clodhopper-claude-code)
+      (let ((window (get-buffer-window "*clodhopper-claude*")))
+        (should (eq (window-in-direction 'right file-window) window))
+        (should (member "/bin/cat"
+                        (process-command
+                         (get-buffer-process "*clodhopper-claude*"))))
+        (with-current-buffer "*clodhopper-claude*"
+          (should (equal default-directory temporary-file-directory)))))))
+
+;; The problems from the first try: panels were side windows, so a
+;; file could end up in one, and then the window couldn't be split
+;; or made the only window.
+(ert-deftest clodhopper-test-panel-is-a-normal-window ()
+  (clodhopper-test-with-panel "*clodhopper-claude*"
+    (let ((clodhopper-claude-program "/bin/cat"))
+      (clodhopper-claude-code)
+      (let ((window (selected-window)))
+        (should-not (window-parameter window 'window-side))
+        ;; Split Window works in a panel
+        (let ((new (split-window-below)))
+          (should (windowp new))
+          (delete-window new))
+        ;; View Only Current Window works in a panel
+        (delete-other-windows)
+        (should (equal (list window) (window-list)))))))
+
+(ert-deftest clodhopper-test-panel-keeps-its-buffer ()
+  "Opening a buffer from inside a panel uses another window."
+  (clodhopper-test-with-panel "*clodhopper-claude*"
+    (let ((clodhopper-claude-program "/bin/cat")
+          (other (get-buffer-create "clodhopper-test-file")))
       (unwind-protect
           (progn
             (clodhopper-claude-code)
-            (let ((window (get-buffer-window "*clodhopper-claude*")))
-              (should window)
-              (should (eq (window-parameter window 'window-side) 'right))
-              (should (member "/bin/cat"
-                              (process-command
-                               (get-buffer-process "*clodhopper-claude*"))))
-              (with-current-buffer "*clodhopper-claude*"
-                (should (equal default-directory temporary-file-directory)))))
-        (let ((buffer (get-buffer "*clodhopper-claude*")))
-          (when buffer
-            (let ((kill-buffer-query-functions nil))
-              (kill-buffer buffer))))))))
+            (let ((panel (selected-window)))
+              (switch-to-buffer other)
+              (should (eq (window-buffer panel) (get-buffer "*clodhopper-claude*")))
+              (should (get-buffer-window other))
+              (should-not (eq (get-buffer-window other) panel))))
+        (kill-buffer other)))))
+
+(ert-deftest clodhopper-test-panel-has-no-tabs ()
+  (clodhopper-test-with-panel "*clodhopper-claude*"
+    (let ((clodhopper-claude-program "/bin/cat"))
+      (clodhopper-claude-code)
+      (should-not tab-line-mode)
+      (should-not (memq (current-buffer) (mousemacs-tabs))))))
+
+(ert-deftest clodhopper-test-panel-closes-with-its-buffer ()
+  "Killing a panel's buffer closes the panel instead of leaving it empty."
+  (clodhopper-test-with-panel "*clodhopper-claude*"
+    (let ((clodhopper-claude-program "/bin/cat"))
+      (clodhopper-claude-code)
+      (should (= (length (window-list)) 2))
+      (let ((kill-buffer-query-functions nil))
+        (kill-buffer "*clodhopper-claude*"))
+      (should (= (length (window-list)) 1)))))
+
+(ert-deftest clodhopper-test-panel-closes-when-program-exits ()
+  (clodhopper-test-with-panel "*clodhopper-claude*"
+    (let ((clodhopper-claude-program "/usr/bin/true"))
+      (clodhopper-claude-code)
+      (let ((process (get-buffer-process "*clodhopper-claude*")))
+        (while (process-live-p process) (accept-process-output process 0.1))
+        (accept-process-output nil 0.3))
+      (should-not (get-buffer "*clodhopper-claude*"))
+      (should (= (length (window-list)) 1)))))
+
+(ert-deftest clodhopper-test-panel-hide-when-only-window ()
+  "Toggling a panel that fills the frame shows a file buffer instead."
+  (clodhopper-test-with-panel "*clodhopper-claude*"
+    (let ((clodhopper-claude-program "/bin/cat"))
+      (clodhopper-claude-code)
+      (delete-other-windows)
+      (clodhopper-claude-code)
+      (should (= (length (window-list)) 1))
+      (should-not (eq (window-buffer) (get-buffer "*clodhopper-claude*")))
+      (should-not (window-dedicated-p)))))
+
+(ert-deftest clodhopper-test-right-panels-stack ()
+  "Opening the chat beside Claude Code stacks it under Claude Code."
+  (clodhopper-test-with-panel "*clodhopper-claude*"
+    (let ((clodhopper-claude-program "/bin/cat")
+          (file-window (selected-window)))
+      (unwind-protect
+          (let ((width (progn (clodhopper-claude-code)
+                              (window-total-width file-window))))
+            (select-window file-window)
+            (clodhopper-ask)
+            (should (= (window-total-width file-window) width))
+            ;; and they share the height
+            (should (>= (window-total-height (get-buffer-window clodhopper-chat-buffer))
+                        (/ (frame-height) 3)))
+            (should (eq (window-in-direction
+                         'below (get-buffer-window "*clodhopper-claude*"))
+                        (get-buffer-window clodhopper-chat-buffer))))
+        (when (get-buffer clodhopper-chat-buffer)
+          (with-current-buffer clodhopper-chat-buffer (set-buffer-modified-p nil))
+          (kill-buffer clodhopper-chat-buffer))))))
+
+(ert-deftest clodhopper-test-quiet-native-comp ()
+  (should (eq native-comp-async-report-warnings-errors 'silent)))
+
+(ert-deftest clodhopper-test-terminal-gets-ctrl-keys ()
+  "Ctrl keys in a terminal go to the program, not the Mousemacs shortcuts."
+  (clodhopper-test-with-panel "*clodhopper-claude*"
+    (let ((clodhopper-claude-program "/bin/cat"))
+      (clodhopper-claude-code)
+      (dolist (key '("C-a" "C-e" "C-r" "C-k" "C-w" "C-o" "C-f" "C-b" "C-d" "C-n"))
+        (ert-info (key :prefix "key: ")
+          (should (string-prefix-p "eat-" (symbol-name (key-binding (kbd key))))))))
+    ;; but not in file buffers
+    (with-temp-buffer
+      (should (eq (key-binding (kbd "C-s")) 'save-buffer)))))
+
+(ert-deftest clodhopper-test-chat-panel ()
+  "The chat opens in a panel on the right."
+  (clodhopper-test-with-panel clodhopper-chat-buffer
+    (let ((file-window (selected-window)))
+      (clodhopper-ask)
+      (should (eq (window-in-direction 'right file-window)
+                  (get-buffer-window clodhopper-chat-buffer)))
+      (should (window-dedicated-p (get-buffer-window clodhopper-chat-buffer)))
+      (with-current-buffer clodhopper-chat-buffer
+        (set-buffer-modified-p nil)))))
 
 (ert-deftest clodhopper-test-claude-code-missing ()
   (let ((clodhopper-claude-program "no-such-claude-program"))
