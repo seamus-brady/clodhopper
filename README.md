@@ -6,19 +6,20 @@
 
 Mousemacs is the base layer: Clodhopper loads it as a git submodule, so everything in Mousemacs (tabs, Ctrl keys, the right-click menu, the file explorer) works the same here.
 
-## Install
+## Install (or a new machine)
 
-- Install Emacs 28 or later.
-- Back up your current Emacs config.
-- Clone Clodhopper, with its Mousemacs submodule:
+1. Install Emacs 28 or later, [Claude Code](https://claude.com/claude-code) (log in to it once), and the tools the terminal builds itself with: `brew install cmake libtool` on a Mac (`apt install cmake libtool-bin` on Debian/Ubuntu). [vterm](https://github.com/akermu/emacs-libvterm), the terminal, is a real terminal emulator, so Claude Code draws properly.
+2. Back up any Emacs config you have, then clone Clodhopper, with Mousemacs:
 
-```
-git clone --recurse-submodules https://github.com/seamus-brady/clodhopper.git ~/.emacs.d
-```
+   ```
+   git clone --recurse-submodules https://github.com/seamus-brady/clodhopper.git ~/.emacs.d
+   ```
+3. Run the setup command. It checks the tools, clones your `clod-workspace` repo into `~/Clod/workspace` (or starts a fresh one), creates `~/Clod/bench`, and links the **clodhopper** skill into Claude Code. It's safe to run again, and `--check` only reports:
 
-- Install [Claude Code](https://claude.com/claude-code) and log in to it once.
-- Install the tools the terminal needs to build itself once: `brew install cmake libtool` on a Mac (`apt install cmake libtool-bin` on Debian/Ubuntu). Clodhopper's terminal is [vterm](https://github.com/akermu/emacs-libvterm), a real terminal emulator, so Claude Code draws properly.
-- Restart Emacs. The first start takes a few moments while it downloads and installs all packages.
+   ```
+   ~/.emacs.d/bin/clodhopper-setup
+   ```
+4. Start Emacs. The first start takes a few moments while it installs packages and builds vterm.
 
 ## The Clod menu
 
@@ -76,7 +77,7 @@ It prints JSON and never takes focus unless given `--focus`. It enforces the hou
 - it never closes or overwrites unsaved work, files and Untitled buffers alike;
 - `show` only replaces views it made;
 - running terminals close only with `--force`;
-- anything that would ask you a question in Emacs fails instead of hanging. The same operations are Lisp functions (`clodhopper-api-open` and so on) for tools. The workspace's **clodhopper** skill teaches Claude these words and commands.
+- anything that would ask you a question in Emacs fails instead of hanging. The same operations are Lisp functions (`clodhopper-api-open` and so on) for tools. The **clodhopper** skill (`skills/clodhopper/`, linked into Claude Code by the setup command) teaches Claude these words and commands. It lives here, next to `clod`, so the two change together.
 
 ## Development
 

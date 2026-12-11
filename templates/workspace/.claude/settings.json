@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "additionalDirectories": ["../bench/"],
+    "allow": [
+      "Bash(clod tabs:*)",
+      "Bash(clod selection:*)",
+      "Bash(clod read:*)",
+      "Bash(clod open:*)",
+      "Bash(clod show:*)",
+      "Bash(clod message:*)",
+      "Bash(clod focus:*)"
+    ],
+    "ask": [
+      "Bash(clod eval:*)",
+      "Bash(~/.emacs.d/bin/clod eval:*)",
+      "Bash(emacsclient:*)"
+    ]
+  }
+}

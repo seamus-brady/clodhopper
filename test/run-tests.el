@@ -37,7 +37,7 @@
 (make-directory clodhopper-test-home t)
 (copy-file (expand-file-name "init.el" clodhopper-test-repo)
            (expand-file-name "init.el" clodhopper-test-home) t)
-(dolist (dir '("clodhopper" "mousemacs" "bin"))
+(dolist (dir '("clodhopper" "mousemacs" "bin" "skills" "templates"))
   (let ((dest (expand-file-name dir clodhopper-test-home)))
     (when (file-directory-p dest)
       (delete-directory dest t))

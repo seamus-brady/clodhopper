@@ -831,6 +831,31 @@ pasting forever; only on the screen now."
     (when (clodhopper--emacsclient)
       (should (member (concat "CLODHOPPER_EMACSCLIENT=" (clodhopper--emacsclient)) env)))))
 
+;;;; Setting up a new machine
+
+(ert-deftest clodhopper-test-setup ()
+  "clodhopper-setup, on an empty home folder: a fresh workspace, the
+bench and the skill link; run again, it changes nothing."
+  (let* ((home (make-temp-file "clodhopper-home" t))
+         (default-directory temporary-file-directory) ; not ~/..., with HOME changed
+         (process-environment (cons (concat "HOME=" home) process-environment))
+         (setup (expand-file-name "clodhopper-setup" clodhopper-bin-dir))
+         (run (lambda ()
+                (with-temp-buffer
+                  (list (call-process setup nil t nil "--no-clone")
+                        (buffer-string))))))
+    (unwind-protect
+        (progn
+          (funcall run)
+          (should (file-exists-p (expand-file-name "Clod/workspace/CLAUDE.md" home)))
+          (should (file-exists-p (expand-file-name "Clod/workspace/.claude/settings.json" home)))
+          (should (file-directory-p (expand-file-name "Clod/bench" home)))
+          (let ((link (expand-file-name ".claude/skills/clodhopper" home)))
+            (should (file-symlink-p link))
+            (should (file-exists-p (expand-file-name "SKILL.md" link))))
+          (should-not (string-match-p "done" (cadr (funcall run)))))
+      (delete-directory home t))))
+
 ;;;; Byte compilation
 
 (ert-deftest clodhopper-test-byte-compile ()

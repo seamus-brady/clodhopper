@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""clodhopper-setup: set up (or check) Clodhopper on this machine.
+
+Safe to run again: it only adds what's missing and never overwrites.
+
+  clodhopper-setup            set up what's missing, and report
+  clodhopper-setup --check    only report
+  clodhopper-setup --no-clone don't fetch the workspace from GitHub;
+                              start a fresh one if there is none
+
+What it does:
+  1. checks for the tools: git, Emacs, Claude Code, and cmake and
+     libtool (vterm builds itself with them the first time Emacs starts)
+  2. checks Clodhopper (this repo) has its Mousemacs submodule
+  3. ~/Clod/workspace: clones your clod-workspace repo from GitHub (with
+     gh), or starts a fresh one from templates/workspace
+  4. ~/Clod/bench: creates it
+  5. links the clodhopper skill into Claude Code (~/.claude/skills/)
+"""
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))  # the Clodhopper repo
+HOME = os.path.expanduser("~")
+CLOD = os.environ.get("CLODHOPPER_CLOD_DIR", os.path.join(HOME, "Clod"))
+WORKSPACE = os.path.join(CLOD, "workspace")
+BENCH = os.path.join(CLOD, "bench")
+SKILL_SRC = os.path.join(HERE, "skills", "clodhopper")
+SKILL_DEST = os.path.join(HOME, ".claude", "skills", "clodhopper")
+WORKSPACE_REPO = os.environ.get("CLODHOPPER_WORKSPACE_REPO", "clod-workspace")
+
+problems = []
+
+
+def ok(msg):
+    print("  ok       " + msg)
+
+
+def did(msg):
+    print("  done     " + msg)
+
+
+def todo(msg):
+    print("  MISSING  " + msg)
+    problems.append(msg)
+
+
+def have(*names):
+    return next((shutil.which(n) for n in names if shutil.which(n)), None)
+
+
+def check_tools():
+    print("Tools")
+    for label, names, hint in [
+        ("git", ["git"], "install git"),
+        ("Emacs", ["emacs"], None),
+        ("Claude Code", ["claude"], "see https://claude.com/claude-code"),
+        ("cmake", ["cmake"], "brew install cmake (or apt install cmake)"),
+        ("libtool", ["glibtool", "libtool"], "brew install libtool (or apt install libtool-bin)"),
+    ]:
+        path = have(*names)
+        if label == "Emacs" and not path and os.path.exists("/Applications/Emacs.app"):
+            path = "/Applications/Emacs.app"
+        if path:
+            ok("%s (%s)" % (label, path))
+        else:
+            todo("%s: %s" % (label, hint or "install Emacs 28 or later"))
+
+
+def check_repo(check_only):
+    print("Clodhopper")
+    ok("repo at %s" % HERE)
+    if os.path.exists(os.path.join(HERE, "mousemacs", "mousemacs", "mousemacs.el")):
+        ok("Mousemacs submodule")
+    elif check_only:
+        todo("Mousemacs submodule: git -C %s submodule update --init" % HERE)
+    else:
+        subprocess.run(["git", "-C", HERE, "submodule", "update", "--init"], check=False)
+        if os.path.exists(os.path.join(HERE, "mousemacs", "mousemacs", "mousemacs.el")):
+            did("fetched the Mousemacs submodule")
+        else:
+            todo("Mousemacs submodule: git -C %s submodule update --init" % HERE)
+    emacs_d = os.path.realpath(os.path.join(HOME, ".emacs.d"))
+    if emacs_d == os.path.realpath(HERE):
+        ok("~/.emacs.d is this repo")
+    else:
+        print("  note     ~/.emacs.d isn't this repo (fine for a test copy)")
+
+
+def fresh_workspace():
+    shutil.copytree(os.path.join(HERE, "templates", "workspace"), WORKSPACE)
+    subprocess.run(["git", "init", "-q", "-b", "main", WORKSPACE], check=False)
+    did("started a fresh workspace at %s (from templates/workspace)" % WORKSPACE)
+    print("           to keep it on GitHub: cd %s && gh repo create %s --private --source . --push"
+          % (WORKSPACE, WORKSPACE_REPO))
+
+
+def check_workspace(check_only, no_clone):
+    print("Claude's folder (%s)" % CLOD)
+    if os.path.isdir(WORKSPACE):
+        ok("workspace at %s" % WORKSPACE)
+    elif check_only:
+        todo("workspace: run clodhopper-setup to clone or start it")
+    else:
+        os.makedirs(CLOD, exist_ok=True)
+        cloned = False
+        if not no_clone and have("gh"):
+            done = subprocess.run(["gh", "repo", "clone", WORKSPACE_REPO, WORKSPACE],
+                                  capture_output=True, text=True)
+            cloned = done.returncode == 0
+            if cloned:
+                did("cloned your %s repo into %s" % (WORKSPACE_REPO, WORKSPACE))
+            else:
+                print("  note     couldn't clone %s (%s)" % (WORKSPACE_REPO,
+                                                         done.stderr.strip().splitlines()[-1:]))
+        if not cloned:
+            fresh_workspace()
+    if os.path.isdir(BENCH):
+        ok("bench at %s" % BENCH)
+    elif check_only:
+        todo("bench: mkdir -p %s" % BENCH)
+    else:
+        os.makedirs(BENCH)
+        did("created the bench at %s" % BENCH)
+
+
+def check_skill(check_only):
+    print("Claude Code skill")
+    if os.path.islink(SKILL_DEST) and os.path.realpath(SKILL_DEST) == os.path.realpath(SKILL_SRC):
+        ok("clodhopper skill linked (%s)" % SKILL_DEST)
+    elif os.path.lexists(SKILL_DEST):
+        todo("%s exists but isn't a link to %s: move it aside, then run again"
+             % (SKILL_DEST, SKILL_SRC))
+    elif check_only:
+        todo("clodhopper skill: run clodhopper-setup to link it")
+    else:
+        os.makedirs(os.path.dirname(SKILL_DEST), exist_ok=True)
+        os.symlink(SKILL_SRC, SKILL_DEST)
+        did("linked the clodhopper skill into %s" % SKILL_DEST)
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="clodhopper-setup", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--check", action="store_true", help="only report")
+    p.add_argument("--no-clone", action="store_true",
+                   help="don't fetch the workspace from GitHub")
+    a = p.parse_args(argv)
+
+    check_tools()
+    check_repo(a.check)
+    check_workspace(a.check, a.no_clone)
+    check_skill(a.check)
+
+    print()
+    if problems:
+        print("Still to do:")
+        for msg in problems:
+            print("  - " + msg)
+        return 1
+    print("All set. Start Emacs: the first start installs packages and builds vterm.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
