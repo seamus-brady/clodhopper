@@ -182,7 +182,11 @@ interactively, so they ask for what they need."
         (let ((status (cdr (assq 'status entry)))
               (dir (cdr (assq 'cwd entry)))
               (started (cdr (assq 'startedAt entry))))
-          (insert "  " (clodhopper-background-name entry))
+          (let ((attention (alist-get (clodhopper-background-id entry)
+                                      clodhopper-background-attention nil nil #'equal)))
+            (insert (if attention (propertize "● " 'face 'clodhopper-attention) "  ")
+                    (clodhopper-background-name entry))
+            (when (eq attention 'waiting) (insert "  NEEDS YOU")))
           (when (stringp status) (insert "  " status))
           (clodhopper-board--dim
            (concat (if (stringp dir)
@@ -206,6 +210,9 @@ interactively, so they ask for what they need."
                                     "Stop this background session")
           (insert "\n")))))
   (insert "  ")
+  (clodhopper-board--button "[New Background…]" #'clodhopper-new-background-session
+                            "Start a Claude Code session in the background, from a prompt")
+  (insert " ")
   (clodhopper-board--button "[Agent View]" #'clodhopper-agent-view
                             "Claude Code's agent view: start and manage background sessions")
   (insert "\n"))

@@ -1177,6 +1177,101 @@ throwaway sessions file and activity list."
                    (kill-buffer-query-functions nil))
                (when logs (kill-buffer logs))))))))))
 
+(ert-deftest clodhopper-test-background-markers ()
+  "A background session that stops working gets ●: on the Board, or on
+its tab if it is attached."
+  (let ((clodhopper-background--states nil)
+        (clodhopper-background--started nil)
+        (clodhopper-background-attention nil)
+        (clodhopper-background--attention-drawn nil)
+        (clodhopper-background-sessions nil)
+        (changes 0)
+        (clodhopper-background-change-hook nil)
+        (entry (lambda (id state) `((kind . "background") (id . ,id) (name . ,(concat "job " id))
+                                    (status . ,(if (equal state "working") "busy" "idle"))
+                                    (state . ,state)))))
+    (add-hook 'clodhopper-background-change-hook (lambda () (cl-incf changes)))
+    (should (eq (clodhopper-background-state '((status . "busy"))) 'working))
+    (should (eq (clodhopper-background-state '((status . "idle"))) 'done))
+    (should (eq (clodhopper-background-state '((state . "needs_input"))) 'waiting))
+    ;; already done when first seen: no marker
+    (clodhopper-background--update (list (funcall entry "a" "done")))
+    (should-not clodhopper-background-attention)
+    ;; working, then done: marked
+    (clodhopper-background--update (list (funcall entry "a" "done") (funcall entry "b" "working")))
+    (should-not clodhopper-background-attention)
+    (clodhopper-background--update (list (funcall entry "a" "done") (funcall entry "b" "done")))
+    (should (equal clodhopper-background-attention '(("b" . done))))
+    (let ((before changes))
+      ;; asking from the start: marked; nothing new: no redraw
+      (clodhopper-background--update (list (funcall entry "b" "done") (funcall entry "c" "waiting")))
+      (should (equal (alist-get "c" clodhopper-background-attention nil nil #'equal) 'waiting))
+      (should (> changes before))
+      (setq before changes)
+      (clodhopper-background--update (list (funcall entry "b" "done") (funcall entry "c" "waiting")))
+      (should (= changes before)))
+    ;; the Board shows the marks
+    (let ((clodhopper-background-fetch-orig nil))
+      (cl-letf (((symbol-function 'clodhopper-background-fetch) #'ignore))
+        (with-temp-buffer
+          (clodhopper-board--background)
+          (should (string-match-p "● job b" (buffer-string)))
+          (should (string-match-p "● job c  NEEDS YOU" (buffer-string)))
+          (should (string-match-p "\\[New Background…\\]" (buffer-string))))))
+    ;; dealing with one clears it; working again clears it too
+    (clodhopper-background-seen (funcall entry "c" "waiting"))
+    (should-not (assoc "c" clodhopper-background-attention))
+    (clodhopper-background--update (list (funcall entry "b" "working")))
+    (should-not clodhopper-background-attention)
+    ;; attached: the tab gets the marker, not the Board
+    (let ((tab (generate-new-buffer "job b")))
+      (unwind-protect
+          (progn
+            (with-current-buffer tab (setq clodhopper--background-id "b"))
+            (clodhopper-background--update (list (funcall entry "b" "done")))
+            (should (eq (buffer-local-value 'clodhopper--attention tab) 'done))
+            (should-not clodhopper-background-attention)
+            (should-not clodhopper-background-sessions))
+        (kill-buffer tab)))))
+
+(ert-deftest clodhopper-test-new-background-session ()
+  "New Background starts `claude --bg' with the prompt, name and mode,
+and watches the session from the start."
+  (clodhopper-test-with-clod
+   (let* ((args-file (expand-file-name "args" clodhopper-clod-dir))
+          (clodhopper-claude-program
+           (let ((script (expand-file-name "claude" clodhopper-clod-dir)))
+             (with-temp-file script
+               (insert "#!/bin/sh\n"
+                       "if [ \"$1\" = --bg ]; then printf '%s\\n' \"$@\" > " (shell-quote-argument args-file)
+                       "; echo 'backgrounded · bg9 · nightly'; else echo '[]'; fi\n"))
+             (set-file-modes script #o755)
+             script))
+          (clodhopper-claude-permission-mode "auto")
+          (clodhopper-background--states nil)
+          (clodhopper-background--started nil)
+          (clodhopper-background-attention nil)
+          (clodhopper-background--process nil)
+          (messages nil))
+     (cl-letf (((symbol-function 'message)
+                (lambda (fmt &rest args) (when fmt (push (apply #'format fmt args) messages)))))
+       (clodhopper-new-background-session "write the docs" "nightly" (clodhopper-workspace-dir))
+       (with-timeout (10 (error "claude --bg didn't finish"))
+         (while (not (seq-find (lambda (m) (string-prefix-p "Started" m)) messages))
+           (accept-process-output nil 0.1))))
+     (should (equal (with-temp-buffer (insert-file-contents args-file)
+                                      (split-string (buffer-string) "\n" t))
+                    '("--bg" "--name" "nightly" "--permission-mode" "auto" "write the docs")))
+     (should (equal clodhopper-background--started '("bg9")))
+     ;; not listed yet: still watched; listed as done: marked
+     (clodhopper-background--update nil)
+     (should (equal clodhopper-background--started '("bg9")))
+     (clodhopper-background--update '(((kind . "background") (id . "bg9") (state . "done"))))
+     (should-not clodhopper-background--started)
+     (should (equal clodhopper-background-attention '(("bg9" . done))))
+     (should-error (clodhopper-new-background-session "  " "" (clodhopper-workspace-dir))
+                   :type 'user-error))))
+
 (ert-deftest clodhopper-test-schedule ()
   "Scheduled prompts run on their days, at their time, once."
   (should (clodhopper--schedule-day-p "daily"))
