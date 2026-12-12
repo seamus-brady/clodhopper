@@ -320,15 +320,23 @@ its mode."
                  (const "manual") (const "dontAsk") (const "bypassPermissions"))
   :group 'clodhopper)
 
+(defvar-local clodhopper--claude-name nil
+  "The name Claude Code has for the session in this tab.  When the tab
+is renamed, Clodhopper tells Claude Code (see `clodhopper--sync-name').")
+(put 'clodhopper--claude-name 'permanent-local t)
+
 (defun clodhopper--make-claude (&optional name mode)
-  "Start a Claude Code session in a new dock tab, called NAME (also its
-name in Claude Code), in permission MODE (or
-`clodhopper-claude-permission-mode')."
-  (let ((mode (or mode clodhopper-claude-permission-mode)))
+  "Start a Claude Code session in a new dock tab, called NAME (or
+`clodhopper-claude-buffer', made unique), in permission MODE (or
+`clodhopper-claude-permission-mode').  Claude Code gets the tab's name
+too, so agent view and the tab agree."
+  (let ((mode (or mode clodhopper-claude-permission-mode))
+        (name (generate-new-buffer-name (or name clodhopper-claude-buffer))))
     (with-current-buffer
-        (clodhopper--terminal 'claude (or name clodhopper-claude-buffer)
+        (clodhopper--terminal 'claude name
                               (clodhopper--claude-command name mode)
                               (clodhopper--claude-dir))
+      (setq clodhopper--claude-name name)
       (when mode (setq clodhopper--permission-mode mode))
       (current-buffer))))
 

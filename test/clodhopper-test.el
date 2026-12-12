@@ -53,6 +53,14 @@ terminal Clodhopper started."
                (kill-buffer buffer))))
          (when (mousemacs-dock-window) (mousemacs-dock-hide))))))
 
+(defvar clodhopper-test-claude
+  (let ((file (make-temp-file "clod-claude")))
+    (with-temp-file file (insert "#!/bin/sh\nexec cat\n"))
+    (set-file-modes file #o755)
+    file)
+  "A stand-in for Claude Code: cat, ignoring its arguments, so it keeps
+running.")
+
 (ert-deftest clodhopper-test-terminal-toggle ()
   "The terminal opens in the dock, below the file window, and closes again."
   (clodhopper-test-with-panel clodhopper-terminal-buffer
@@ -111,7 +119,9 @@ dock below the file window."
       (let ((window (get-buffer-window clodhopper-claude-buffer)))
         (should (eq window (mousemacs-dock-window)))
         (should (eq (window-in-direction 'below file-window) window))
-        (should (string-match-p "exec /bin/cat\\'"
+        ;; named after its tab
+        (should (string-match-p (concat "exec /bin/cat --name "
+                                        (regexp-quote (shell-quote-argument clodhopper-claude-buffer)))
                                 (car (last (process-command
                                             (get-buffer-process clodhopper-claude-buffer))))))
         (with-current-buffer clodhopper-claude-buffer
@@ -906,6 +916,113 @@ tabs with their names, without opening the dock."
         (kill-buffer "Claude: web"))
       (delete-file clodhopper-sessions-file))))
 
+(ert-deftest clodhopper-test-reopen-skips-sessions-running-elsewhere ()
+  "A saved session that agent view says is already running (another
+Emacs, a terminal, the background) isn't reopened."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat")
+          (clodhopper-sessions-file (make-temp-file "clod-sessions" nil ".eld"))
+          started)
+      (with-temp-file clodhopper-sessions-file
+        (prin1 '((:name "Claude: web" :id "id-web" :dir "/tmp/")
+                 (:name "Claude: docs" :id "id-docs" :dir "/tmp/"))
+               (current-buffer)))
+      (cl-letf (((symbol-function 'clodhopper--running-claude-ids)
+                 (lambda () '("id-docs" "id-other")))
+                ((symbol-function 'clodhopper--terminal)
+                 (lambda (kind name _program &optional _dir)
+                   (push name started)
+                   (with-current-buffer (generate-new-buffer name)
+                     (setq clodhopper--kind kind mousemacs-buffer-area 'dock)
+                     (current-buffer)))))
+        (clodhopper-reopen-sessions)
+        (should (equal started '("Claude: web")))
+        (should (equal (buffer-local-value 'clodhopper--claude-name (get-buffer "Claude: web"))
+                       "Claude: web"))
+        ;; if agent view can't be read, everything is reopened
+        (kill-buffer "Claude: web")
+        (setq started nil)
+        (cl-letf (((symbol-function 'clodhopper--running-claude-ids) (lambda () 'unknown)))
+          (clodhopper-reopen-sessions))
+        (should (equal (sort started #'string<) '("Claude: docs" "Claude: web")))
+        (mapc #'kill-buffer (list "Claude: web" "Claude: docs")))
+      (delete-file clodhopper-sessions-file))))
+
+(ert-deftest clodhopper-test-running-claude-ids ()
+  "The running sessions' ids are read from `claude agents --json'."
+  (let* ((dir (make-temp-file "clod-agents" t))
+         (fake (expand-file-name "claude" dir))
+         (clodhopper-claude-program fake))
+    (unwind-protect
+        (progn
+          (with-temp-file fake
+            (insert "#!/bin/sh\necho '[{\"kind\":\"interactive\",\"sessionId\":\"a-1\"},"
+                    "{\"kind\":\"background\",\"sessionId\":\"b-2\"},{\"kind\":\"x\"}]'\n"))
+          (set-file-modes fake #o755)
+          (should (equal (clodhopper--running-claude-ids) '("a-1" "b-2")))
+          (with-temp-file fake (insert "#!/bin/sh\necho []\n"))
+          (should (equal (clodhopper--running-claude-ids) nil))
+          (with-temp-file fake (insert "#!/bin/sh\nexit 1\n"))
+          (should (eq (clodhopper--running-claude-ids) 'unknown)))
+      (delete-directory dir t))))
+
+(ert-deftest clodhopper-test-new-sessions-named-after-tab ()
+  "Claude Code gets the tab's name, so agent view and the tab agree."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat")
+          commands)
+      (cl-letf (((symbol-function 'clodhopper--terminal)
+                 (lambda (kind name program &optional _dir)
+                   (push program commands)
+                   (with-current-buffer (generate-new-buffer name)
+                     (setq clodhopper--kind kind)
+                     (current-buffer)))))
+        (let ((first (clodhopper--make-claude))
+              (second (clodhopper--make-claude)))
+          (should (equal (buffer-local-value 'clodhopper--claude-name first) "Claude Code"))
+          (should (equal (buffer-local-value 'clodhopper--claude-name second) "Claude Code<2>"))
+          (should (string-match-p (regexp-quote (concat "--name " (shell-quote-argument "Claude Code<2>")))
+                                  (car commands))))))))
+
+(ert-deftest clodhopper-test-renamed-tab-renames-session ()
+  "Renaming a session's tab types /rename into it, but only when its
+prompt is empty: idle, with nothing typed since it was last sent."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let* ((clodhopper-claude-program clodhopper-test-claude)
+           (clodhopper-sessions-file (make-temp-file "clod-sessions" nil ".eld"))
+           sent)
+      (unwind-protect
+          (cl-letf (((symbol-function 'clodhopper--ready-p) #'always)
+                    ((symbol-function 'vterm-send-string)
+                     (lambda (text &rest _) (push text sent)))
+                    ((symbol-function 'vterm-send-return) #'ignore))
+            (let* ((session (clodhopper--make-claude))
+                   (id (buffer-local-value 'clodhopper--id session)))
+              (clodhopper-session-event id "SessionStart" "id-1")
+              ;; working: not now
+              (clodhopper-session-event id "UserPromptSubmit" "id-1")
+              (with-current-buffer session (rename-buffer "Claude: web"))
+              (clodhopper--sync-name session)
+              (should-not sent)
+              ;; the user types a draft while it works: not after the turn either
+              (with-current-buffer session
+                (clodhopper--note-typing nil "a"))
+              (clodhopper-session-event id "Stop" "id-1")
+              (should-not sent)
+              ;; after the next turn, with an empty prompt: renamed
+              (clodhopper-session-event id "UserPromptSubmit" "id-1")
+              (clodhopper-session-event id "Stop" "id-1")
+              (should (equal sent '("/rename Claude: web")))
+              (should (equal (buffer-local-value 'clodhopper--claude-name session) "Claude: web"))
+              ;; once only
+              (clodhopper--sync-name session)
+              (should (= (length sent) 1))
+              ;; idle and untouched: renamed at once
+              (with-current-buffer session (rename-buffer "Claude: docs"))
+              (clodhopper--sync-name session)
+              (should (equal (car sent) "/rename Claude: docs"))))
+        (delete-file clodhopper-sessions-file)))))
+
 (ert-deftest clodhopper-test-clod-hook-is-quiet-outside-clodhopper ()
   "clod hook does nothing, silently and successfully, outside a
 Clodhopper terminal, so Claude Code's hooks never fail."
@@ -1019,7 +1136,7 @@ when its prompt has been delivered."
 throwaway sessions file and activity list."
   (declare (indent 1))
   `(clodhopper-test-with-panel clodhopper-claude-buffer
-     (let ((clodhopper-claude-program "/bin/cat")
+     (let ((clodhopper-claude-program clodhopper-test-claude)
            (clodhopper-sessions-file (make-temp-file "clod-sessions" nil ".eld"))
            (clodhopper-activity nil))
        (clodhopper-claude-code)

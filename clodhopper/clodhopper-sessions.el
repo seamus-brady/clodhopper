@@ -12,7 +12,10 @@
 ;;   finished while you're looking elsewhere, until you look at it;
 ;; - Clodhopper knows each tab's Claude Code session id, and remembers
 ;;   the open sessions, so the next start reopens them (`claude
-;;   --resume'), with their tab names.
+;;   --resume'), with their tab names, unless one is already running
+;;   elsewhere (another Emacs, a terminal, the background);
+;; - Claude Code knows each session by its tab's name: renaming the tab
+;;   renames the session (`/rename'), once its prompt is empty.
 ;;
 ;; Also here: Paste Image to Claude.
 
@@ -132,7 +135,9 @@ session."
                   clodhopper--subagents nil))
           (setq clodhopper--claude-id claude-id))
         (pcase event
-          ("UserPromptSubmit" (setq clodhopper--resumable t))
+          ("SessionStart" (setq clodhopper--typed nil))
+          ("UserPromptSubmit" (setq clodhopper--resumable t
+                                    clodhopper--typed nil))
           ("StatusLine"
            (setq clodhopper--info
                  (list :model (clodhopper--details details 'model)
@@ -187,7 +192,8 @@ session."
                        (if (eq attention 'waiting) "needs you" "has finished"))))))
       (when lifecycle
         (mousemacs-tabs-refresh)
-        (clodhopper-save-sessions))
+        (clodhopper-save-sessions)
+        (clodhopper--sync-name buffer))
       (run-hooks 'clodhopper-session-change-hook)
       buffer)))
 
@@ -211,6 +217,72 @@ session."
       (with-current-buffer buffer (setq clodhopper--attention nil))
       (mousemacs-tabs-refresh))))
 (add-hook 'post-command-hook #'clodhopper--clear-attention)
+
+;;; Renaming a tab renames its session
+
+(defvar-local clodhopper--typed nil
+  "Non-nil if keys have gone to the session since its prompt was last
+empty (it started, or a prompt was sent): there may be a draft there,
+which `/rename' mustn't be typed into.")
+
+(defvar clodhopper--typing-ourselves nil
+  "Non-nil while Clodhopper types into a session itself.")
+
+(defun clodhopper--note-typing (_term &optional key &rest _)
+  "Every key sent to a terminal passes here (`vterm--update')."
+  (when (and key (eq clodhopper--kind 'claude) (not clodhopper--typing-ourselves))
+    (setq clodhopper--typed t)))
+(with-eval-after-load 'vterm
+  (advice-add 'vterm--update :before #'clodhopper--note-typing))
+
+(defvar-local clodhopper--rename-timer nil
+  "The timer waiting for the session to be ready for `/rename'.")
+
+(defun clodhopper--name-for-claude (name)
+  "NAME as a one-line name, for `/rename'."
+  (string-trim (replace-regexp-in-string "[[:cntrl:]]+" " " name)))
+
+(defun clodhopper--sync-name (buffer)
+  "If BUFFER's tab has been renamed, rename its Claude Code session
+too (`/rename'), when that's safe: the session is idle (it has started,
+or finished its turn) and nothing has been typed at its prompt since it
+was last empty.  Otherwise this is tried again after its next turn."
+  (when (and (buffer-live-p buffer)
+             (eq (buffer-local-value 'clodhopper--kind buffer) 'claude))
+    (with-current-buffer buffer
+      (let ((name (clodhopper--name-for-claude (buffer-name))))
+        (when (and clodhopper--claude-name
+                   (not (string-empty-p name))
+                   (not (equal name clodhopper--claude-name))
+                   (memq clodhopper--state '(starting done))
+                   (not clodhopper--typed)
+                   (not (timerp clodhopper--rename-timer))
+                   (process-live-p (get-buffer-process buffer)))
+          (if (clodhopper--ready-p buffer)
+              (let ((clodhopper--typing-ourselves t))
+                (vterm-send-string (concat "/rename " name))
+                (vterm-send-return)
+                (setq clodhopper--claude-name name))
+            (setq clodhopper--rename-timer
+                  (run-at-time 0.5 nil
+                               (lambda ()
+                                 (when (buffer-live-p buffer)
+                                   (with-current-buffer buffer
+                                     (setq clodhopper--rename-timer nil))
+                                   (clodhopper--sync-name buffer)))))))))))
+
+(defvar clodhopper--sync-names-timer nil)
+
+(defun clodhopper--sync-names ()
+  "Rename the sessions whose tabs have been renamed (see
+`clodhopper--sync-name'), soon: tabs are renamed by `rename-buffer',
+which runs `buffer-list-update-hook'."
+  (unless (timerp clodhopper--sync-names-timer)
+    (setq clodhopper--sync-names-timer
+          (run-at-time 0 nil (lambda ()
+                               (setq clodhopper--sync-names-timer nil)
+                               (mapc #'clodhopper--sync-name (clodhopper--buffers 'claude)))))))
+(add-hook 'buffer-list-update-hook #'clodhopper--sync-names)
 
 ;;; Remembering sessions, to reopen them
 
@@ -271,18 +343,52 @@ oldest tab first."
         (insert-file-contents clodhopper-sessions-file)
         (read (current-buffer))))))
 
+(defun clodhopper--running-claude-ids ()
+  "The session ids of the Claude Code sessions running now, anywhere on
+this machine, from `claude agents --json'; `unknown' if it can't be read."
+  (condition-case nil
+      (with-temp-buffer
+        (let* ((output (current-buffer))
+               (process (make-process
+                         :name "claude-agents" :buffer output :noquery t
+                         :connection-type 'pipe :sentinel #'ignore
+                         :command (list clodhopper-claude-program "agents" "--json")
+                         :stderr (get-buffer-create " *claude agents errors*"))))
+          (if (not (with-timeout (5 (delete-process process) nil)
+                     (while (process-live-p process)
+                       (accept-process-output process 0.1))
+                     t))
+              'unknown
+            (if (and (eq (process-status process) 'exit)
+                     (zerop (process-exit-status process)))
+                (let ((entries (let ((json-object-type 'alist) (json-array-type 'list)
+                                     (json-key-type 'symbol))
+                                 (json-read-from-string (buffer-string)))))
+                  (delq nil (mapcar (lambda (entry)
+                                      (and (consp entry) (cdr (assq 'sessionId entry))))
+                                    (and (listp entries) entries))))
+              'unknown))))
+    (error 'unknown)))
+
 (defun clodhopper-reopen-sessions ()
   "Reopen the Claude Code sessions that were open when Emacs last
-closed, as dock tabs with their names, without opening the dock."
+closed, as dock tabs with their names, without opening the dock.
+Sessions already open, here or elsewhere (agent view lists them), are
+left alone: two Claude Codes in one session would both write to it."
   (interactive)
   (when (executable-find clodhopper-claude-program)
-    (let ((clodhopper--restoring t))
-      (dolist (session (clodhopper--saved-sessions))
+    (let* ((clodhopper--restoring t)
+           (saved (clodhopper--saved-sessions))
+           (running (and saved (clodhopper--running-claude-ids)))
+           (elsewhere nil))
+      (dolist (session saved)
         (let ((id (plist-get session :id))
               (dir (plist-get session :dir)))
           (when (and (stringp id) (string-match-p "\\`[[:alnum:]-]+\\'" id)
                      (not (seq-find (lambda (b) (equal (buffer-local-value 'clodhopper--claude-id b) id))
-                                    (buffer-list))))
+                                    (buffer-list)))
+                     (or (not (member id (and (listp running) running)))
+                         (progn (push (plist-get session :name) elsewhere) nil)))
             (let ((buffer (clodhopper--terminal
                            'claude (plist-get session :name)
                            (clodhopper--claude-command (plist-get session :name)
@@ -290,8 +396,12 @@ closed, as dock tabs with their names, without opening the dock."
                            (if (and dir (file-directory-p dir)) dir (clodhopper--claude-dir)))))
               (with-current-buffer buffer
                 (setq clodhopper--claude-id id
+                      clodhopper--claude-name (plist-get session :name)
                       clodhopper--resumable t
-                      mousemacs--docked t)))))))
+                      mousemacs--docked t))))))
+      (when elsewhere
+        (message "Not reopened, already running elsewhere: %s"
+                 (string-join (nreverse elsewhere) ", "))))
     (mousemacs-tabs-refresh)))
 
 (defun clodhopper--reopen-at-startup ()

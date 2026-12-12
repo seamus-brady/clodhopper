@@ -26,7 +26,7 @@ Use these words with the user. They are also what the commands mean.
 | **dock** | One window at the bottom (or right). Terminals, Claude Code sessions and output (warnings, logs, results), as tabs. It opens when something goes in it. |
 | **tab** | One buffer. Each area shows only its own tabs. A tab's name is its buffer name. |
 | **file explorer** | The folder tree on the left. |
-| **session** | A Claude Code tab in the dock. You are one. The user names them by renaming the tab. A tab shows **●** when its session needs the user or has finished; sessions are reopened when Emacs restarts. |
+| **session** | A Claude Code tab in the dock. You are one. The user names them by renaming the tab, and Claude Code's name for the session follows. A tab shows **●** when its session needs the user or has finished; sessions are reopened when Emacs restarts. |
 | **terminal** | A shell tab in the dock. |
 | **view** | A read-only tab you made with `clod show`. |
 | **Clod Board** | The sidebar on the right where the user watches Claude: sessions, their task lists and subagents, background sessions (`claude agents`), activity, the schedule, their todo list, Claude setup. Fed by your hooks: keep your task list current. |
