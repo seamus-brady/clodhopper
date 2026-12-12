@@ -63,6 +63,18 @@ Clod > **Load Claude's Tools at Start-up** turns loading those tools on or off. 
 
 Claude can also shape the editor it runs in. It reaches the running Emacs with `emacsclient`, to look around and show you things, and it keeps the Emacs tools it writes in `workspace/emacs/`. Clodhopper loads them at start-up, skipping (with a warning) any that fail.
 
+## The Clod Board
+
+Clod > **Clod Board** opens a sidebar on the right showing what Claude is doing, live:
+
+- **Sessions:** each Claude Code session's state (working, needs you, done), mode, cost and context use, with Show, Stop, Send and Close buttons, plus its subagents, its task list and any prompts it has scheduled for itself.
+- **Activity:** files edited and commands run, newest first, with Open and Diff buttons.
+- **Scheduled:** prompts Clodhopper sends at set times while Emacs is open (`schedule.json` in the workspace), with Run Now, Add and Edit.
+- **Todo for Claude:** your checklist for Claude (`TODO.md` in the workspace), with boxes to tick. Claude reads it and ticks what it has done.
+- **Claude setup:** skills, MCP servers (Check runs `claude mcp list`), hooks, `CLAUDE.md`, memory and Claude's Emacs tools.
+
+It's fed by Claude Code's hooks and its status line (set in the workspace's `.claude/settings.json`), which run `clod hook` and `clod status-line`. Drag its edge to resize it.
+
 ## Scripting: the `clod` command
 
 Clodhopper's terminals have a `clod` command for scripting the editor. Claude Code uses it to show you things; you can too.

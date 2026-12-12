@@ -1012,6 +1012,127 @@ when its prompt has been delivered."
     ;; yellow text is a darker yellow, so it shows on the background
     (should (equal (funcall attr 'term-color-yellow :foreground) "#999900"))))
 
+;;;; The Clod Board, schedules and the todo list
+
+(defmacro clodhopper-test-with-session (var &rest body)
+  "Run BODY with VAR a Claude Code session (cat standing in) and a
+throwaway sessions file and activity list."
+  (declare (indent 1))
+  `(clodhopper-test-with-panel clodhopper-claude-buffer
+     (let ((clodhopper-claude-program "/bin/cat")
+           (clodhopper-sessions-file (make-temp-file "clod-sessions" nil ".eld"))
+           (clodhopper-activity nil))
+       (clodhopper-claude-code)
+       (let ((,var (current-buffer)))
+         (unwind-protect (progn ,@body)
+           (delete-file clodhopper-sessions-file))))))
+
+(ert-deftest clodhopper-test-session-details ()
+  "Hooks fill in what the Board shows: cost, activity, tasks, subagents."
+  (clodhopper-test-with-session session
+    (let ((id (buffer-local-value 'clodhopper--id session)))
+      (clodhopper-session-event id "StatusLine" nil nil
+                                '((model . "Opus") (cost . 0.42) (context . 17)))
+      (clodhopper-session-event id "PostToolUse" nil "auto"
+                                '((tool . "Edit") (file . "/tmp/auth.py")))
+      (clodhopper-session-event id "PostToolUse" nil nil
+                                '((tool . "TodoWrite")
+                                  (todos ((subject . "fix login") (status . "completed"))
+                                         ((subject . "add tests") (status . "in_progress")))))
+      (clodhopper-session-event id "TaskCreated" nil nil '((task_id . "t1") (subject . "update docs")))
+      (clodhopper-session-event id "SubagentStart" nil nil '((agent_id . "a1") (agent_type . "Explore")))
+      (clodhopper-session-event id "Stop" nil nil
+                                '((crons ((schedule . "0 9 * * 1-5") (prompt . "check the build")))))
+      (with-current-buffer session
+        (should (equal (plist-get clodhopper--info :cost) 0.42))
+        (should (equal clodhopper--permission-mode "auto"))
+        (should (equal (mapcar (lambda (todo) (plist-get todo :subject)) clodhopper--todos)
+                       '("fix login" "add tests" "update docs")))
+        (should (equal (plist-get (cdr (assoc "a1" clodhopper--subagents)) :type) "Explore"))
+        (should (equal (cdr (assq 'prompt (car clodhopper--crons))) "check the build")))
+      (should (equal (plist-get (car clodhopper-activity) :file) "/tmp/auth.py"))
+      ;; the status line arriving after "finished" doesn't clear the marker
+      (select-window (frame-first-window))
+      (with-current-buffer session (setq clodhopper--attention 'done))
+      (clodhopper-session-event id "StatusLine" nil nil '((cost . 0.5)))
+      (should (eq (buffer-local-value 'clodhopper--attention session) 'done)))))
+
+(ert-deftest clodhopper-test-board ()
+  "The Board shows sessions, activity, schedule, todos and setup."
+  (clodhopper-test-with-clod
+   (clodhopper-test-with-session session
+     (let ((id (buffer-local-value 'clodhopper--id session)))
+       (with-temp-file (expand-file-name "TODO.md" (clodhopper-workspace-dir))
+         (insert "# Todo\n- [ ] @web: add rate limiting\n- [x] done thing\n"))
+       (clodhopper-schedule-add "Claude: morning" "09:00" "weekdays" "triage issues")
+       (clodhopper-session-event id "StatusLine" nil nil '((cost . 1.25) (context . 30)))
+       (clodhopper-session-event id "PostToolUse" nil nil '((tool . "Edit") (file . "/tmp/auth.py")))
+       (clodhopper-board-show)
+       (unwind-protect
+           (let ((text (with-current-buffer clodhopper-board-buffer (buffer-string))))
+             (should (get-buffer-window clodhopper-board-buffer))
+             (should (eq (window-parameter (get-buffer-window clodhopper-board-buffer) 'window-side)
+                         'right))
+             (dolist (expected (list (buffer-name session) "$1.25" "ctx 30%" "edited auth.py"
+                                     "Weekdays 09:00" "Claude: morning"
+                                     "@web: add rate limiting" "Skills" "MCP servers"))
+               (ert-info (expected :prefix "shows: ")
+                 (should (string-match-p (regexp-quote expected) text))))
+             ;; ticking a todo on the Board updates TODO.md
+             (clodhopper-todo-toggle 2)
+             (should (plist-get (car (clodhopper-todos)) :done)))
+         (clodhopper-board-hide)
+         (let ((b (get-file-buffer (clodhopper-todo-file)))) (when b (kill-buffer b))))))))
+
+(ert-deftest clodhopper-test-schedule ()
+  "Scheduled prompts run on their days, at their time, once."
+  (should (clodhopper--schedule-day-p "daily"))
+  (let ((monday (encode-time 0 0 12 7 12 2026))     ; Mon 7 Dec 2026
+        (saturday (encode-time 0 0 12 12 12 2026)))
+    (should (clodhopper--schedule-day-p "weekdays" monday))
+    (should-not (clodhopper--schedule-day-p "weekdays" saturday))
+    (should (clodhopper--schedule-day-p "weekends" saturday))
+    (should (clodhopper--schedule-day-p "mon,wed" monday))
+    (should-not (clodhopper--schedule-day-p "tue, thu" monday)))
+  (clodhopper-test-with-clod
+   (let ((now (format-time-string "%H:%M"))
+         (clodhopper--schedule-ran nil)
+         ran)
+     (clodhopper--write-schedules
+      `(((name . "Claude: now") (at . ,now) (days . "daily") (prompt . "hello"))
+        ((name . "Claude: off") (at . ,now) (days . "daily") (prompt . "x") (enabled . :json-false))
+        ((name . "Claude: later") (at . "25:00") (days . "daily") (prompt . "x"))))
+     (cl-letf (((symbol-function 'clodhopper-schedule-run)
+                (lambda (item) (push (cdr (assq 'name item)) ran))))
+       (clodhopper--schedule-tick)
+       (clodhopper--schedule-tick))           ; not twice in the same minute
+     (should (equal ran '("Claude: now"))))))
+
+(ert-deftest clodhopper-test-clod-hook-end-to-end ()
+  "clod hook sends Emacs a small summary of a hook, never file contents."
+  (unless (bound-and-true-p server-process) (server-start))
+  (clodhopper-test-with-session session
+    (let* ((process-environment
+            (append (list (concat "EMACS_SOCKET_NAME=" (expand-file-name server-name server-socket-dir))
+                          (concat "CLODHOPPER_SESSION=" (buffer-local-value 'clodhopper--id session)))
+                    process-environment))
+           (json (json-encode `((session_id . "s-1") (tool_name . "Write")
+                                (tool_input (file_path . "/tmp/big.txt")
+                                            (content . ,(make-string 50000 ?x))))))
+           (proc (make-process :name "clod-hook" :buffer nil :connection-type 'pipe
+                               :sentinel #'ignore
+                               :command (list (expand-file-name "clod" clodhopper-bin-dir)
+                                              "hook" "PostToolUse"))))
+      (process-send-string proc json)
+      (process-send-eof proc)
+      (let ((deadline (+ (float-time) 15)))
+        (while (and (process-live-p proc) (< (float-time) deadline))
+          (accept-process-output proc 0.1)))
+      (let ((item (car clodhopper-activity)))
+        (should (equal (plist-get item :file) "/tmp/big.txt"))
+        (should (equal (plist-get item :tool) "Write"))
+        (should-not (string-match-p "xxxx" (format "%S" item)))))))
+
 ;;;; Setting up a new machine
 
 (ert-deftest clodhopper-test-setup ()

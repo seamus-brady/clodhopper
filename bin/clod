@@ -26,7 +26,8 @@ file so nothing needs quoting, and prints the reply as JSON.
   clod dock show|hide|bottom|right           open, close or move the dock
   clod message TEXT                          a message at the bottom of Emacs
   clod eval < lisp                           run Emacs Lisp, print the result
-  clod hook EVENT < hook-json                for Claude Code's hooks (see the
+  clod hook EVENT < hook-json                for Claude Code's hooks, and
+  clod status-line < json                    its status line (see the
                                              workspace's .claude/settings.json)
 
 Exit status: 0 ok, 1 the editor refused (the reason is printed),
@@ -78,6 +79,56 @@ def call(request):
             return json.load(f)
 
 
+def short(text, n=160):
+    """TEXT on one line, at most N characters."""
+    if not isinstance(text, str):
+        return None
+    text = " ".join(text.split())
+    return text if len(text) <= n else text[:n - 1] + "…"
+
+
+def hook_details(event, data):
+    """The parts of a hook's JSON the Board shows: small, never file contents."""
+    d = {}
+    if event in ("PostToolUse", "PostToolUseFailure"):
+        name = data.get("tool_name") or ""
+        inp = data.get("tool_input") or {}
+        d["tool"] = name
+        d["failed"] = event == "PostToolUseFailure"
+        if isinstance(inp, dict):
+            if inp.get("file_path") or inp.get("notebook_path"):
+                d["file"] = inp.get("file_path") or inp.get("notebook_path")
+            if name == "Bash":
+                d["command"] = short(inp.get("command"))
+            elif inp.get("description"):
+                d["description"] = short(inp.get("description"))
+            if name == "TodoWrite" and isinstance(inp.get("todos"), list):
+                d["todos"] = [{"subject": short(t.get("content"), 120),
+                               "status": t.get("status")}
+                              for t in inp["todos"] if isinstance(t, dict)][:30]
+    elif event == "Notification":
+        d["message"] = short(data.get("message"))
+        d["kind"] = data.get("notification_type")
+    elif event in ("Stop", "SubagentStop"):
+        d["summary"] = short(data.get("last_assistant_message"))
+        crons = data.get("session_crons")
+        if isinstance(crons, list):
+            d["crons"] = [{"schedule": c.get("schedule"), "prompt": short(c.get("prompt"), 120),
+                           "recurring": c.get("recurring")}
+                          for c in crons if isinstance(c, dict)][:20]
+    if event in ("SubagentStart", "SubagentStop"):
+        d["agent_id"] = data.get("agent_id")
+        d["agent_type"] = data.get("agent_type") or "agent"
+    if event in ("TaskCreated", "TaskCompleted"):
+        d["task_id"] = data.get("task_id")
+        d["subject"] = short(data.get("task_subject"), 120)
+    if event == "SessionEnd":
+        d["reason"] = data.get("reason")
+    if event == "SessionStart":
+        d["source"] = data.get("source")
+    return d
+
+
 def hook(args):
     """Tell Emacs which tab this Claude Code session is, and what just
     happened in it.  Does nothing outside a Clodhopper terminal."""
@@ -89,13 +140,53 @@ def hook(args):
         data = json.loads(sys.stdin.read() or "{}")
     except (ValueError, OSError):
         data = {}
+    if not isinstance(data, dict):
+        data = {}
     TIMEOUT = 2
     try:
         call({"op": "hook", "event": args[0], "session": session,
               "claude_id": data.get("session_id"),
-              "permission_mode": data.get("permission_mode")})
+              "permission_mode": data.get("permission_mode"),
+              "details": hook_details(args[0], data)})
     except SystemExit:
         pass
+    return 0
+
+
+def status_line(args):
+    """Claude Code's status line: report the session's model, cost and
+    context use to Emacs (for the Board), and print a short line for
+    Claude Code to show."""
+    global TIMEOUT
+    try:
+        data = json.loads(sys.stdin.read() or "{}")
+    except (ValueError, OSError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    model = (data.get("model") or {}).get("display_name") or ""
+    cost = (data.get("cost") or {}).get("total_cost_usd")
+    ctx = (data.get("context_window") or {}).get("used_percentage")
+    limits = data.get("rate_limits") or {}
+    five = (limits.get("five_hour") or {}).get("used_percentage")
+    session = os.environ.get("CLODHOPPER_SESSION")
+    if session:
+        TIMEOUT = 1
+        try:
+            call({"op": "hook", "event": "StatusLine", "session": session,
+                  "claude_id": data.get("session_id"),
+                  "details": {"model": model, "cost": cost, "context": ctx,
+                              "limit_5h": five}})
+        except SystemExit:
+            pass
+    parts = [model]
+    if isinstance(cost, (int, float)):
+        parts.append("$%.2f" % cost)
+    if isinstance(ctx, (int, float)):
+        parts.append("context %d%%" % ctx)
+    if isinstance(five, (int, float)):
+        parts.append("5h limit %d%%" % five)
+    print(" · ".join(p for p in parts if p))
     return 0
 
 
@@ -194,6 +285,8 @@ def main(argv):
     # never a failure, so it can't hold up or upset Claude Code
     if argv[:1] == ["hook"]:
         return hook(argv[1:])
+    if argv[:1] == ["status-line"]:
+        return status_line(argv[1:])
 
     # `clod terminal NAME [options] -- COMMAND...`: the command is
     # everything after --, kept apart from clod's own options

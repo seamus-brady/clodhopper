@@ -34,6 +34,20 @@ between you and Seamus: you do most of the committing.
 - Commit and push changes here as you go, with clear messages.
 - Never commit secrets (API keys, tokens, passwords).
 
+## Seamus's todo list and the schedule
+
+- `TODO.md` is Seamus's checklist for Claude. Read it when a session
+  starts. Work on items addressed to your session (`@name: ...`) or to
+  no one, and tick them (`- [x]`) when they're done. Commit it with your
+  other workspace changes.
+- `schedule.json` holds prompts Clodhopper sends at set times while
+  Emacs is open, e.g. `{"name": "Claude: morning", "at": "09:00",
+  "days": "weekdays", "prompt": "..."}`. Add or change entries when
+  Seamus asks; he sees them on the Clod Board.
+- The Clod Board (Clod menu) shows Seamus your session, your task
+  list, your subagents and what you've done, from Claude Code's hooks.
+  Keep your task list up to date: it's how he follows your progress.
+
 ## Inside Emacs: Clodhopper
 
 You usually run as a tab in the dock of Clodhopper, Seamus's mouse-first

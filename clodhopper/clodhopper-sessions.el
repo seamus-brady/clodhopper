@@ -57,43 +57,138 @@
   "Non-nil if Seamus is looking at BUFFER: it's in the selected window."
   (eq buffer (window-buffer (selected-window))))
 
-(defun clodhopper-session-event (id event &optional claude-id mode)
-  "Claude Code in the terminal with id ID reached EVENT (a hook name:
-SessionStart, UserPromptSubmit, Notification or Stop).  CLAUDE-ID is
-its session id, MODE its permission mode.  Marks or unmarks the tab,
-and remembers the session."
-  (let ((buffer (clodhopper--find-session id)))
+(defvar-local clodhopper--info nil
+  "What the status line last said: a plist of :model, :cost (USD),
+:context (percent used) and :limit_5h (percent of the 5-hour limit).")
+
+(defvar-local clodhopper--subagents nil
+  "This session's subagents: an alist of (ID . plist :type :state :started).")
+
+(defvar-local clodhopper--todos nil
+  "This session's task list: a list of plists :subject :status
+(pending, in_progress, completed), in order.")
+
+(defvar-local clodhopper--crons nil
+  "Prompts this session has scheduled for itself (from its Stop hook).")
+
+(defvar clodhopper-activity nil
+  "Recent things Claude Code sessions did, newest first: plists of :time
+:session (buffer) :tool :file :command :text :failed.")
+
+(defvar clodhopper-activity-max 200
+  "How many activity items to keep.")
+
+(defvar clodhopper-session-change-hook nil
+  "Run after a session's state, details or activity change (the Board
+redraws itself from this).")
+
+(defun clodhopper--details (details key)
+  (cdr (assq key details)))
+
+(defun clodhopper--record-activity (buffer details)
+  (let ((tool (clodhopper--details details 'tool)))
+    (push (list :time (current-time) :session buffer :tool tool
+                :file (clodhopper--details details 'file)
+                :command (clodhopper--details details 'command)
+                :text (clodhopper--details details 'description)
+                :failed (clodhopper--details details 'failed))
+          clodhopper-activity)
+    (when (> (length clodhopper-activity) clodhopper-activity-max)
+      (setcdr (nthcdr (1- clodhopper-activity-max) clodhopper-activity) nil))))
+
+(defun clodhopper--record-task (details event)
+  "Keep the task list up to date from a TaskCreated or TaskCompleted hook."
+  (let* ((id (clodhopper--details details 'task_id))
+         (subject (clodhopper--details details 'subject))
+         (item (seq-find (lambda (todo) (equal (plist-get todo :id) id)) clodhopper--todos)))
+    (if item
+        (when (equal event "TaskCompleted") (plist-put item :status "completed"))
+      (setq clodhopper--todos
+            (append clodhopper--todos
+                    (list (list :id id :subject subject
+                                :status (if (equal event "TaskCompleted")
+                                            "completed" "pending"))))))))
+
+(defun clodhopper-session-event (id event &optional claude-id mode details)
+  "Claude Code in the terminal with id ID reached EVENT, the name of a
+hook (SessionStart, UserPromptSubmit, Notification, Stop, PostToolUse,
+SubagentStart...) or StatusLine.  CLAUDE-ID is its session id, MODE its
+permission mode, DETAILS an alist of what happened (see `clod hook').
+Marks or unmarks the tab, keeps the Board's details and remembers the
+session."
+  (let ((buffer (clodhopper--find-session id))
+        (lifecycle (member event '("SessionStart" "UserPromptSubmit" "Notification"
+                                   "Stop" "SessionEnd"))))
     (when buffer
       (with-current-buffer buffer
         (when (member mode clodhopper-permission-modes)
           (setq clodhopper--permission-mode mode))
-        (setq clodhopper--state (pcase event
-                                  ("SessionStart" 'starting)
-                                  ("UserPromptSubmit" 'working)
-                                  ("Notification" 'waiting)
-                                  ("Stop" 'done)
-                                  (_ clodhopper--state)))
-        (when (member event '("Stop" "Notification"))
-          (setq clodhopper--turns (1+ clodhopper--turns)))
         (when (and claude-id (not (equal claude-id "")))
           (unless (equal claude-id clodhopper--claude-id)
             ;; a new session in this tab (e.g. after /clear): no
             ;; conversation yet
-            (setq clodhopper--resumable nil))
+            (setq clodhopper--resumable nil
+                  clodhopper--todos nil
+                  clodhopper--subagents nil))
           (setq clodhopper--claude-id claude-id))
-        (when (equal event "UserPromptSubmit")
-          (setq clodhopper--resumable t))
-        (let ((attention (pcase event
-                           ("Notification" 'waiting)
-                           ("Stop" 'done)
-                           (_ nil))))
-          (setq clodhopper--attention
-                (and attention (not (clodhopper--looking-at-p buffer)) attention))
-          (when clodhopper--attention
-            (message "Claude Code: %s %s" (buffer-name buffer)
-                     (if (eq attention 'waiting) "needs you" "has finished")))))
-      (mousemacs-tabs-refresh)
-      (clodhopper-save-sessions)
+        (pcase event
+          ("UserPromptSubmit" (setq clodhopper--resumable t))
+          ("StatusLine"
+           (setq clodhopper--info
+                 (list :model (clodhopper--details details 'model)
+                       :cost (clodhopper--details details 'cost)
+                       :context (clodhopper--details details 'context)
+                       :limit_5h (clodhopper--details details 'limit_5h))))
+          ((or "PostToolUse" "PostToolUseFailure")
+           (setq clodhopper--state 'working)
+           (let ((todos (clodhopper--details details 'todos)))
+             (when todos
+               (setq clodhopper--todos
+                     (mapcar (lambda (todo)
+                               (list :subject (cdr (assq 'subject todo))
+                                     :status (cdr (assq 'status todo))))
+                             todos))))
+           ;; task-list updates are bookkeeping, not activity
+           (unless (member (clodhopper--details details 'tool)
+                           '("TodoWrite" "TaskCreate" "TaskUpdate" "TaskList" "TaskGet"))
+             (clodhopper--record-activity buffer details)))
+          ("SubagentStart"
+           (push (cons (clodhopper--details details 'agent_id)
+                       (list :type (clodhopper--details details 'agent_type)
+                             :state "running" :started (current-time)))
+                 clodhopper--subagents))
+          ("SubagentStop"
+           (let ((agent (assoc (clodhopper--details details 'agent_id) clodhopper--subagents)))
+             (if agent
+                 (plist-put (cdr agent) :state "done")
+               (push (cons (clodhopper--details details 'agent_id)
+                           (list :type (clodhopper--details details 'agent_type)
+                                 :state "done" :started (current-time)))
+                     clodhopper--subagents))))
+          ((or "TaskCreated" "TaskCompleted") (clodhopper--record-task details event))
+          ("Stop" (setq clodhopper--crons (clodhopper--details details 'crons))))
+        (when lifecycle
+          (setq clodhopper--state (pcase event
+                                    ("SessionStart" 'starting)
+                                    ("UserPromptSubmit" 'working)
+                                    ("Notification" 'waiting)
+                                    ("Stop" 'done)
+                                    ("SessionEnd" 'ended)))
+          (when (member event '("Stop" "Notification"))
+            (setq clodhopper--turns (1+ clodhopper--turns)))
+          (let ((attention (pcase event
+                             ("Notification" 'waiting)
+                             ("Stop" 'done)
+                             (_ nil))))
+            (setq clodhopper--attention
+                  (and attention (not (clodhopper--looking-at-p buffer)) attention))
+            (when clodhopper--attention
+              (message "Claude Code: %s %s" (buffer-name buffer)
+                       (if (eq attention 'waiting) "needs you" "has finished"))))))
+      (when lifecycle
+        (mousemacs-tabs-refresh)
+        (clodhopper-save-sessions))
+      (run-hooks 'clodhopper-session-change-hook)
       buffer)))
 
 ;; the marker, before the tab's name

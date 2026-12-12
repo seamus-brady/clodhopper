@@ -362,7 +362,8 @@ of the last."
 CLODHOPPER_SESSION), with Claude's session id :claude_id.  Used by
 `clod hook', which Claude Code's hooks run."
   (clodhopper-session-event (plist-get args :session) (plist-get args :event)
-                            (plist-get args :claude_id) (plist-get args :permission_mode))
+                            (plist-get args :claude_id) (plist-get args :permission_mode)
+                            (plist-get args :details))
   '((handled . t)))
 
 ;;; Running requests from `clod'
