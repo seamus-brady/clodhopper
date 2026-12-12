@@ -32,6 +32,7 @@ Claude Code runs in the editor's dock, and it can script and extend the editor i
 | Claude Code Panel | Shows or hides Claude Code in the dock, with the session you used last. Claude Code starts in Claude's workspace (see below). |
 | New Claude Code Session | Starts another Claude Code session, as another tab in the dock. |
 | Terminal Panel | Shows or hides a terminal, in the dock. |
+| New Background Session... | Starts a Claude Code session in the background (`claude --bg`), from a prompt, a name and a folder. It shows on the Board's Background section and gets ● when it's done. |
 | Agent View | Opens Claude Code's agent view (`claude agents`) in a dock tab, to start and manage background sessions. |
 | Paste Image to Claude | Pastes the image on the clipboard (e.g. a screenshot) into Claude Code: it's saved on the bench and its path pasted in. Also in the right-click menu. |
 | Interrupt Claude | Interrupts the Claude Code session on screen (or the last one used), like pressing Esc in it. |
@@ -73,7 +74,7 @@ Claude can also shape the editor it runs in. It reaches the running Emacs with `
 Clod > **Clod Board** opens a sidebar on the right showing what Claude is doing, live:
 
 - **Sessions:** each Claude Code session's state (working, needs you, done), mode, cost and context use, with Show, Stop, Send and Close buttons, plus its subagents, its task list and any prompts it has scheduled for itself.
-- **Background:** Claude Code's background sessions (started with `claude --bg` or from agent view), read from `claude agents --json`, with Attach (opens the session in a dock tab), Logs (its recent screen, in a dock terminal tab) and Stop, and an Agent View button. They have no tab, so this is the only place Clodhopper shows them.
+- **Background:** Claude Code's background sessions (started with `claude --bg` or from agent view), read from `claude agents --json`, with Attach (opens the session in a dock tab), Logs (its recent screen, in a dock terminal tab) and Stop, and New Background and Agent View buttons. They have no tab, so this is the only place Clodhopper shows them. A session that finishes or needs you gets ● (on its tab instead, if it's attached), and a message, even with the Board closed.
 - **Activity:** files edited and commands run, newest first, with Open and Diff buttons.
 - **Scheduled:** prompts Clodhopper sends at set times while Emacs is open (`schedule.json` in the workspace), with Run Now, Add and Edit.
 - **Todo for Claude:** your checklist for Claude (`TODO.md` in the workspace), with boxes to tick. Claude reads it and ticks what it has done.

@@ -36,6 +36,8 @@
     ["Claude Code Panel" clodhopper-claude-code]
     ["New Claude Code Session" clodhopper-new-claude-session]
     ["Terminal Panel" clodhopper-terminal-toggle]
+    ["New Background Session..." clodhopper-new-background-session
+     :help "Start a Claude Code session in the background (claude --bg)"]
     ["Agent View" clodhopper-agent-view
      :help "Claude Code's background sessions (claude agents)"]
     "--"

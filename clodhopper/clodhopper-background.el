@@ -11,11 +11,17 @@
 ;; - Attach: open the session in a dock tab (`claude attach ID');
 ;; - Logs: show its recent output in a dock terminal tab (`claude logs ID');
 ;; - Stop: stop it (`claude stop ID'); its conversation is kept;
-;; - Agent View: `claude agents' itself, in a dock tab.
+;; - Agent View: `claude agents' itself, in a dock tab;
+;; - New Background: start one (`claude --bg'), from a prompt.
 ;;
 ;; The list is fetched asynchronously, at most every
-;; `clodhopper-background-interval' seconds, when the Board redraws;
-;; the Board redraws again only if the list has changed.
+;; `clodhopper-background-interval' seconds: when the Board redraws, and
+;; on a timer while there are background sessions to watch.  The Board
+;; redraws again only if the list has changed.
+;;
+;; When a session finishes its turn, or stops to ask, it gets the ●
+;; marker: on the Board, or on its tab if it is attached.  Attach, Logs
+;; or Stop clears it on the Board; looking at the tab clears it there.
 
 ;;; Code:
 
@@ -43,6 +49,23 @@ and startedAt.")
 (defvar clodhopper-background-change-hook nil
   "Run when the list of background sessions changes.")
 
+(defvar clodhopper-background--states nil
+  "What each background session was last seen doing: an alist of
+(ID . STATE), STATE being `working', `waiting' (it needs the user) or
+`done'.")
+
+(defvar clodhopper-background--started nil
+  "Ids of sessions started from Clodhopper that `claude agents' hasn't
+listed yet: they count as working when first seen, so they're marked
+even if they finish before then.")
+
+(defvar clodhopper-background-attention nil
+  "Background sessions (not attached) wanting the user: an alist of
+(ID . `waiting' or `done'), shown as ● on the Board.")
+
+(defvar clodhopper-background--attention-drawn nil
+  "The marks as the Board last drew them.")
+
 (defvar-local clodhopper--background-id nil
   "In a tab attached to a background session: its id.")
 (put 'clodhopper--background-id 'permanent-local t)
@@ -53,22 +76,30 @@ and startedAt.")
 
 ;;; Reading the list
 
-(defun clodhopper-background--parse (text)
-  "The background sessions in TEXT, the output of `claude agents --json'.
-Interactive sessions (in a terminal, like Clodhopper's tabs) are left
-out; so are sessions already attached in a tab."
-  (let* ((entries (condition-case nil
-                      (let ((json-object-type 'alist) (json-array-type 'list)
-                            (json-key-type 'symbol) (json-false nil))
-                        (json-read-from-string text))
-                    (error nil)))
-         (attached (delq nil (mapcar (lambda (b) (buffer-local-value 'clodhopper--background-id b))
-                                     (buffer-list)))))
+(defun clodhopper-background--entries (text)
+  "All the background sessions in TEXT, the output of
+`claude agents --json'.  Interactive sessions (in a terminal, like
+Clodhopper's tabs) are left out."
+  (let ((entries (condition-case nil
+                     (let ((json-object-type 'alist) (json-array-type 'list)
+                           (json-key-type 'symbol) (json-false nil))
+                       (json-read-from-string text))
+                   (error nil))))
     (seq-filter (lambda (entry)
                   (and (consp entry)
-                       (not (equal (cdr (assq 'kind entry)) "interactive"))
-                       (not (member (clodhopper-background-id entry) attached))))
+                       (not (equal (cdr (assq 'kind entry)) "interactive"))))
                 (and (listp entries) entries))))
+
+(defun clodhopper-background--attached (id)
+  "The tab attached to background session ID, or nil."
+  (seq-find (lambda (b) (equal (buffer-local-value 'clodhopper--background-id b) id))
+            (buffer-list)))
+
+(defun clodhopper-background--parse (text)
+  "The background sessions in TEXT, the output of `claude agents --json',
+for the Board: those not attached in a tab."
+  (seq-remove (lambda (entry) (clodhopper-background--attached (clodhopper-background-id entry)))
+              (clodhopper-background--entries text)))
 
 (defun clodhopper-background-id (entry)
   "The id `claude attach', `logs' and `stop' take for ENTRY: its short
@@ -79,6 +110,68 @@ id, else its session id, else its name."
 
 (defun clodhopper-background-name (entry)
   (or (cdr (assq 'name entry)) (clodhopper-background-id entry) "background"))
+
+(defun clodhopper-background-state (entry)
+  "What ENTRY is doing: `working', `waiting' (it needs the user) or
+`done'.  From its state (\"working\", \"done\"...), else its status
+(\"busy\", \"idle\")."
+  (let ((state (cdr (assq 'state entry)))
+        (status (cdr (assq 'status entry))))
+    (cond ((member state '("working" "running" "busy")) 'working)
+          ((member state '("done" "idle" "finished" "completed")) 'done)
+          ((and (stringp state) (not (string-empty-p state))) 'waiting)
+          ((equal status "busy") 'working)
+          (t 'done))))
+
+(defun clodhopper-background--notice (entry state)
+  "ENTRY has stopped working, and is now in STATE (`done' or `waiting'):
+mark it, on its tab if it is attached, else on the Board."
+  (let* ((id (clodhopper-background-id entry))
+         (tab (clodhopper-background--attached id)))
+    (if tab
+        (unless (clodhopper--looking-at-p tab)
+          (with-current-buffer tab (setq clodhopper--attention state))
+          (mousemacs-tabs-refresh))
+      (setf (alist-get id clodhopper-background-attention nil nil #'equal) state))
+    (unless (and tab (clodhopper--looking-at-p tab))
+      (message "Background: %s %s" (clodhopper-background-name entry)
+               (if (eq state 'waiting) "needs you" "has finished")))))
+
+(defun clodhopper-background--update (entries)
+  "Take in ENTRIES, every background session `claude agents' listed:
+mark those that have stopped working, and update the Board's list."
+  (let ((states nil))
+    (dolist (entry entries)
+      (let* ((id (clodhopper-background-id entry))
+             (state (clodhopper-background-state entry))
+             (before (or (alist-get id clodhopper-background--states nil nil #'equal)
+                         (and (member id clodhopper-background--started) 'working))))
+        (setq clodhopper-background--started (delete id clodhopper-background--started))
+        (push (cons id state) states)
+        (cond ((eq state 'working)
+               (setq clodhopper-background-attention
+                     (assoc-delete-all id clodhopper-background-attention)))
+              ((and (not (eq state before))
+                    ;; seen working before, or asking from the start
+                    (or (eq before 'working) (eq state 'waiting)))
+               (clodhopper-background--notice entry state)))))
+    (setq clodhopper-background--states states)
+    ;; forget the marks of sessions that have gone
+    (setq clodhopper-background-attention
+          (seq-filter (lambda (a) (assoc (car a) states)) clodhopper-background-attention))
+    (let ((sessions (seq-remove (lambda (entry)
+                                  (clodhopper-background--attached (clodhopper-background-id entry)))
+                                entries)))
+      (unless (and (equal sessions clodhopper-background-sessions)
+                   (equal clodhopper-background-attention clodhopper-background--attention-drawn))
+        (setq clodhopper-background-sessions sessions
+              clodhopper-background--attention-drawn (copy-tree clodhopper-background-attention))
+        (run-hooks 'clodhopper-background-change-hook)))))
+
+(defun clodhopper-background-seen (entry)
+  "The user has dealt with ENTRY: take its ● off the Board."
+  (setq clodhopper-background-attention
+        (assoc-delete-all (clodhopper-background-id entry) clodhopper-background-attention)))
 
 (defun clodhopper-background-fetch (&optional force)
   "Read `claude agents --json' in the background, unless it ran less than
@@ -102,12 +195,20 @@ Runs `clodhopper-background-change-hook' if the list has changed."
                (unless (process-live-p process)
                  (when (and (eq (process-status process) 'exit)
                             (zerop (process-exit-status process)))
-                   (let ((sessions (clodhopper-background--parse
-                                    (with-current-buffer output (buffer-string)))))
-                     (unless (equal sessions clodhopper-background-sessions)
-                       (setq clodhopper-background-sessions sessions)
-                       (run-hooks 'clodhopper-background-change-hook))))
+                   (clodhopper-background--update
+                    (clodhopper-background--entries (with-current-buffer output (buffer-string)))))
                  (kill-buffer output))))))))
+
+;; While there are background sessions to watch (or a tab attached to
+;; one), read the list on a timer, so their markers come on with the
+;; Board closed too.
+(defun clodhopper-background--tick ()
+  (when (or clodhopper-background--states clodhopper-background--started
+            (seq-find (lambda (b) (buffer-local-value 'clodhopper--background-id b)) (buffer-list)))
+    (clodhopper-background-fetch)))
+
+(defvar clodhopper-background--timer
+  (run-at-time 15 15 #'clodhopper-background--tick))
 
 ;;; What the Board's buttons do
 
@@ -121,6 +222,7 @@ Runs `clodhopper-background-change-hook' if the list has changed."
   "Open background session ENTRY in a dock tab.  Closing the tab
 leaves the session running in the background."
   (clodhopper--check-claude)
+  (clodhopper-background-seen entry)
   (let* ((id (clodhopper-background-id entry))
          (dir (cdr (assq 'cwd entry)))
          (buffer (or (seq-find (lambda (b) (equal (buffer-local-value 'clodhopper--background-id b) id))
@@ -144,6 +246,8 @@ leaves the session running in the background."
 `claude logs' prints the session's screen as a terminal would draw it,
 so it runs in a terminal tab, which replaces the last one for ENTRY."
   (clodhopper--check-claude)
+  (clodhopper-background-seen entry)
+  (run-hooks 'clodhopper-background-change-hook)
   (let* ((id (clodhopper-background-id entry))
          (old (seq-find (lambda (b) (equal (buffer-local-value 'clodhopper--background-logs b) id))
                         (buffer-list))))
@@ -163,9 +267,53 @@ so it runs in a terminal tab, which replaces the last one for ENTRY."
 (defun clodhopper-background-stop (entry)
   "Stop background session ENTRY.  Its conversation is kept."
   (clodhopper--check-claude)
+  (clodhopper-background-seen entry)
   (clodhopper-background--run (list "stop" (clodhopper-background-id entry)))
   (message "Stopped %s" (clodhopper-background-name entry))
   (clodhopper-background-fetch t))
+
+(defun clodhopper-background--start-args (prompt name mode)
+  "The arguments to `claude' starting PROMPT in the background, called
+NAME, in permission MODE."
+  (append '("--bg")
+          (and name (not (string-empty-p name)) (list "--name" name))
+          (and mode (list "--permission-mode" mode))
+          (list prompt)))
+
+(defun clodhopper-new-background-session (prompt name dir)
+  "Start a Claude Code session in the background (`claude --bg'), working
+on PROMPT, called NAME, in folder DIR, in the permission mode of
+Clodhopper's sessions (`clodhopper-claude-permission-mode').  It shows
+on the Board's Background section, and gets ● when it is done."
+  (interactive
+   (list (read-string "Prompt for the background session: ")
+         (read-string "Name (optional): ")
+         (read-directory-name "Folder: " (clodhopper--claude-dir) nil t)))
+  (clodhopper--check-claude)
+  (when (string-empty-p (string-trim prompt))
+    (user-error "The prompt is empty"))
+  (let ((output (generate-new-buffer " *claude --bg*"))
+        (default-directory (file-name-as-directory (expand-file-name dir))))
+    (make-process
+     :name "claude-bg" :buffer output :noquery t :connection-type 'pipe
+     :command (cons clodhopper-claude-program
+                    (clodhopper-background--start-args prompt name clodhopper-claude-permission-mode))
+     :sentinel
+     (lambda (process _event)
+       (unless (process-live-p process)
+         (let ((text (string-trim (with-current-buffer output (buffer-string)))))
+           (kill-buffer output)
+           (if (and (eq (process-status process) 'exit) (zerop (process-exit-status process)))
+               ;; "backgrounded · ID · NAME": watch it from the start, so
+               ;; it is marked even if it finishes before the next look
+               (let ((id (and (string-match "backgrounded · \\([[:alnum:]-]+\\)" text)
+                              (match-string 1 text))))
+                 (when id (push id clodhopper-background--started))
+                 (message "Started in the background: %s"
+                          (or (car (split-string text "\n")) "")))
+             (message "Couldn't start a background session: %s"
+                      (car (last (split-string text "\n" t))))))
+         (clodhopper-background-fetch t))))))
 
 (defun clodhopper-agent-view ()
   "Open Claude Code's agent view (`claude agents') in a dock tab: its
