@@ -231,8 +231,7 @@ and the address of this Emacs, so `clod' (and emacsclient) reach it."
     ;; Claude Code's editor connection (clodhopper-ide.el)
     (when (fboundp 'clodhopper-ide-environment)
       (setq env (append (clodhopper-ide-environment) env)))
-    (cons "CLODHOPPER=1"
-          (cons (concat "CLODHOPPER_BIN=" (directory-file-name clodhopper-bin-dir)) env))))
+    (cons "CLODHOPPER=1" env)))
 
 (defun clodhopper--terminal (kind name program &optional dir)
   "Start PROGRAM in a terminal of KIND called NAME, in DIR.

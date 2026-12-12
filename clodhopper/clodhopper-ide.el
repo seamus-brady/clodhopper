@@ -8,8 +8,11 @@
 ;; - what Seamus has selected, or where his cursor is, as he moves
 ;;   around (no need to send it);
 ;; - its proposed edits as diffs in the editor, with Accept and Reject
-;;   buttons, when it asks permission to edit;
-;; - the open files and their problems (Flycheck).
+;;   buttons, when it asks permission to edit.
+;;
+;; Deliberately nothing more: tools offered here may be described to
+;; Claude in every session, costing context; the rest of the editor is
+;; scripted with `clod', which costs nothing until used.
 ;;
 ;; Emacs runs one local WebSocket server (127.0.0.1, a random port)
 ;; that every Clodhopper session connects to.  Claude Code finds it
@@ -21,8 +24,8 @@
 ;;
 ;; The protocol isn't documented by Anthropic; this follows
 ;; claudecode.nvim's PROTOCOL.md (reverse-engineered from the VS Code
-;; extension).  There is no executeCode tool, and Claude can't save
-;; Seamus's files through it.
+;; extension).  There is no executeCode tool, and Claude can't save or
+;; open Seamus's files through it.
 
 ;;; Code:
 
@@ -196,13 +199,10 @@ from a web page; let the rest through to websocket.el."
     (required . ,(vconcat required))))
 
 (defun clodhopper-ide--tools ()
-  (let ((s '((type . "string"))) (b '((type . "boolean"))))
+  "Only what the selection and diffs need: every tool here may be
+described to Claude, which costs context in every session."
+  (let ((s '((type . "string"))))
     (vector
-     `((name . "openFile") (description . "Open a file in the editor, optionally selecting a range of text")
-       (inputSchema . ,(clodhopper-ide--schema `((filePath . ,s) (preview . ,b) (startText . ,s)
-                                                 (endText . ,s) (selectToEndOfLine . ,b)
-                                                 (makeFrontmost . ,b))
-                                               '("filePath"))))
      `((name . "openDiff") (description . "Show proposed changes to a file for Seamus to accept or reject")
        (inputSchema . ,(clodhopper-ide--schema `((old_file_path . ,s) (new_file_path . ,s)
                                                  (new_file_contents . ,s) (tab_name . ,s))
@@ -211,16 +211,6 @@ from a web page; let the rest through to websocket.el."
        (inputSchema . ,(clodhopper-ide--schema nil)))
      `((name . "getLatestSelection") (description . "The most recent selection in any file")
        (inputSchema . ,(clodhopper-ide--schema nil)))
-     `((name . "getOpenEditors") (description . "The files open in the editor")
-       (inputSchema . ,(clodhopper-ide--schema nil)))
-     `((name . "getWorkspaceFolders") (description . "The workspace folders")
-       (inputSchema . ,(clodhopper-ide--schema nil)))
-     `((name . "getDiagnostics") (description . "Problems (errors, warnings) in open files")
-       (inputSchema . ,(clodhopper-ide--schema `((uri . ,s)))))
-     `((name . "checkDocumentDirty") (description . "Whether a file has unsaved changes")
-       (inputSchema . ,(clodhopper-ide--schema `((filePath . ,s)) '("filePath"))))
-     `((name . "saveDocument") (description . "Save a file (Clodhopper leaves saving to Seamus)")
-       (inputSchema . ,(clodhopper-ide--schema `((filePath . ,s)) '("filePath"))))
      `((name . "close_tab") (description . "Close a diff tab")
        (inputSchema . ,(clodhopper-ide--schema `((tab_name . ,s)) '("tab_name"))))
      `((name . "closeAllDiffTabs") (description . "Close all diff tabs")
@@ -232,8 +222,6 @@ from a web page; let the rest through to websocket.el."
 (defun clodhopper-ide--call (ws id name args)
   (let ((arg (lambda (key) (cdr (assq key args)))))
     (pcase name
-      ("openFile" (clodhopper-ide--open-file (funcall arg 'filePath) (funcall arg 'startText)
-                                             (funcall arg 'endText)))
       ("openDiff" (clodhopper-ide--open-diff ws id (funcall arg 'old_file_path)
                                              (funcall arg 'new_file_path)
                                              (funcall arg 'new_file_contents)
@@ -243,37 +231,6 @@ from a web page; let the rest through to websocket.el."
          (clodhopper-ide--json-text
           (if sel (cons '(success . t) sel)
             '((success . :json-false) (message . "No active editor found"))))))
-      ("getOpenEditors"
-       (let ((current (window-buffer (or (mousemacs-editor-window) (selected-window)))))
-         (clodhopper-ide--json-text
-          `((tabs . ,(vconcat
-                      (mapcar (lambda (b)
-                                `((uri . ,(concat "file://" (buffer-file-name b)))
-                                  (isActive . ,(if (eq b current) t :json-false))
-                                  (label . ,(buffer-name b))
-                                  (languageId . ,(string-remove-suffix "-mode" (symbol-name (buffer-local-value 'major-mode b))))
-                                  (isDirty . ,(if (buffer-modified-p b) t :json-false))))
-                              (seq-filter #'buffer-file-name (buffer-list)))))))))
-      ("getWorkspaceFolders"
-       (clodhopper-ide--json-text
-        `((success . t)
-          (folders . ,(vconcat (mapcar (lambda (dir)
-                                         (let ((d (directory-file-name dir)))
-                                           `((name . ,(file-name-nondirectory d))
-                                             (uri . ,(concat "file://" d)) (path . ,d))))
-                                       (list (clodhopper-workspace-dir) (clodhopper-bench-dir)))))
-          (rootPath . ,(directory-file-name (clodhopper-workspace-dir))))))
-      ("getDiagnostics" (clodhopper-ide--json-text (clodhopper-ide--diagnostics (funcall arg 'uri))))
-      ("checkDocumentDirty"
-       (let ((b (get-file-buffer (funcall arg 'filePath))))
-         (clodhopper-ide--json-text
-          (if b `((success . t) (filePath . ,(funcall arg 'filePath))
-                  (isDirty . ,(if (buffer-modified-p b) t :json-false)) (isUntitled . :json-false))
-            `((success . :json-false) (message . ,(format "Document not open: %s" (funcall arg 'filePath))))))))
-      ("saveDocument"
-       (clodhopper-ide--json-text
-        `((success . :json-false)
-          (message . "Clodhopper leaves saving to Seamus: ask him to save the file"))))
       ("close_tab" (clodhopper-ide--close-diff (funcall arg 'tab_name)) (clodhopper-ide--text "TAB_CLOSED"))
       ("closeAllDiffTabs"
        (let ((n 0))
@@ -282,20 +239,6 @@ from a web page; let the rest through to websocket.el."
          (setq clodhopper-ide--pending nil)
          (clodhopper-ide--text (format "CLOSED_%d_DIFF_TABS" n))))
       (_ (error "Unknown tool: %s" name)))))
-
-(defun clodhopper-ide--open-file (file start-text end-text)
-  (let* ((buffer (find-file-noselect file t))
-         (window (display-buffer buffer)))
-    (with-current-buffer buffer
-      (when start-text
-        (goto-char (point-min))
-        (when (search-forward start-text nil t)
-          (let ((start (match-beginning 0)))
-            (when (and end-text (search-forward end-text nil t))
-              (push-mark start t t))
-            (goto-char (if end-text (point) start))))
-        (when (window-live-p window) (set-window-point window (point)))))
-    (clodhopper-ide--text (format "Opened file: %s" file))))
 
 ;;; Diffs to accept or reject
 
@@ -386,32 +329,6 @@ Reject buttons; answer request ID on WS when Seamus decides."
       (setq clodhopper-ide--diff nil)
       (clodhopper-ide--reply ws id (clodhopper-ide--text "DIFF_REJECTED" tab-name)))))
 (add-hook 'kill-buffer-hook #'clodhopper-ide--diff-killed)
-
-;;; Diagnostics, from Flycheck
-
-(defun clodhopper-ide--diagnostics (uri)
-  (let ((file (and uri (string-remove-prefix "file://" uri))))
-    (vconcat
-     (delq nil
-           (mapcar
-            (lambda (b)
-              (when (and (buffer-file-name b) (or (not file) (equal (buffer-file-name b) file))
-                         (buffer-local-value 'flycheck-mode b))
-                (with-current-buffer b
-                  `((uri . ,(concat "file://" (buffer-file-name b)))
-                    (diagnostics
-                     . ,(vconcat
-                         (mapcar (lambda (e)
-                                   (let ((line (max 0 (1- (or (flycheck-error-line e) 1))))
-                                         (col (max 0 (1- (or (flycheck-error-column e) 1)))))
-                                     `((message . ,(flycheck-error-message e))
-                                       (severity . ,(pcase (flycheck-error-level e)
-                                                      ('error "Error") ('warning "Warning") (_ "Information")))
-                                       (range (start (line . ,line) (character . ,col))
-                                              (end (line . ,line) (character . ,col)))
-                                       (source . ,(format "%s" (flycheck-error-checker e))))))
-                                 (bound-and-true-p flycheck-current-errors))))))))
-            (buffer-list))))))
 
 ;;; The selection, as Seamus moves around
 

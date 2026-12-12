@@ -10,8 +10,7 @@
       "Bash(clod open:*)",
       "Bash(clod show:*)",
       "Bash(clod message:*)",
-      "Bash(clod focus:*)",
-      "mcp__clodhopper"
+      "Bash(clod focus:*)"
     ],
     "ask": [
       "Bash(clod eval:*)",
@@ -140,8 +139,5 @@
   "statusLine": {
     "type": "command",
     "command": "command -v clod >/dev/null && clod status-line || true"
-  },
-  "enabledMcpjsonServers": [
-    "clodhopper"
-  ]
+  }
 }

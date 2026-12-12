@@ -42,16 +42,6 @@ edit, your change appears to him as a diff with Accept and Reject. He
 reads code in the editor, so when you want him to look at something,
 open it there rather than pasting it into your reply.
 
-## MCP tools: the editor, directly
-
-In Clodhopper you also have the editor as MCP tools (server `clodhopper`):
-`editor_tabs`, `editor_selection`, `editor_open`, `editor_show`, `editor_read`,
-`editor_message`, `editor_close` and `session_status`. They do what the `clod`
-commands of the same names do, with typed arguments and no shell, and
-they're allowed without asking: prefer them. Use `clod` for what they don't
-cover (terminals, sessions, the dock, waiting for replies) and `clod eval`
-as the last resort.
-
 ## The `clod` command
 
 `clod` scripts the editor from your terminal and prints JSON. It is on the
