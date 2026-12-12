@@ -7,6 +7,8 @@
 ;; - Sessions: each Claude Code session's state, mode, cost and context
 ;;   use, its subagents, its task list and the prompts it has scheduled
 ;;   for itself;
+;; - Background: Claude Code's background sessions (`claude --bg',
+;;   agent view), with Attach, Logs and Stop;
 ;; - Activity: files edited and commands run, newest first;
 ;; - Scheduled: prompts Clodhopper sends at set times (schedule.json);
 ;; - Todo for Claude: the user's checklist (TODO.md);
@@ -20,6 +22,7 @@
 (require 'clodhopper-sessions)
 (require 'clodhopper-schedule)
 (require 'clodhopper-api)
+(require 'clodhopper-background)
 
 (defvar clodhopper-board-buffer " *Clod Board*"
   "The Board's buffer (hidden from the buffer list and tabs).")
@@ -166,6 +169,46 @@ interactively, so they ask for what they need."
                                                     (clodhopper--buffers 'claude)))))))
     (when (> limit 0)
       (clodhopper-board--dim (format "  5-hour usage limit: %d%% used\n" limit)))))
+
+;;; Background sessions
+
+(defun clodhopper-board--background ()
+  (clodhopper-board--heading "Background")
+  (clodhopper-background-fetch)
+  (let ((sessions clodhopper-background-sessions))
+    (if (null sessions)
+        (clodhopper-board--dim "  No background sessions.\n")
+      (dolist (entry sessions)
+        (let ((status (cdr (assq 'status entry)))
+              (dir (cdr (assq 'cwd entry)))
+              (started (cdr (assq 'startedAt entry))))
+          (insert "  " (clodhopper-background-name entry))
+          (when (stringp status) (insert "  " status))
+          (clodhopper-board--dim
+           (concat (if (stringp dir)
+                       (concat "  " (abbreviate-file-name (directory-file-name dir)))
+                     "")
+                   (if (numberp started)
+                       (concat "  " (clodhopper-board--ago (seconds-to-time (/ started 1000.0))))
+                     "")))
+          (insert "\n    ")
+          (clodhopper-board--button "[Attach]" (lambda () (clodhopper-background-attach entry))
+                                    "Open this session in a dock tab")
+          (insert " ")
+          (clodhopper-board--button "[Logs]" (lambda () (clodhopper-background-logs entry))
+                                    "Show its recent output")
+          (insert " ")
+          (clodhopper-board--button "[Stop]"
+                                    (lambda ()
+                                      (when (y-or-n-p (format "Stop %s? (its conversation is kept) "
+                                                              (clodhopper-background-name entry)))
+                                        (clodhopper-background-stop entry)))
+                                    "Stop this background session")
+          (insert "\n")))))
+  (insert "  ")
+  (clodhopper-board--button "[Agent View]" #'clodhopper-agent-view
+                            "Claude Code's agent view: start and manage background sessions")
+  (insert "\n"))
 
 (defun clodhopper-board--diff-file (file)
   "Show FILE's uncommitted changes as a diff tab."
@@ -351,7 +394,8 @@ workspace skill folders."
           (insert " ")
           (clodhopper-board--button "[Close]" #'clodhopper-board-hide)
           (insert "\n")
-          (dolist (section '(clodhopper-board--sessions clodhopper-board--activity
+          (dolist (section '(clodhopper-board--sessions clodhopper-board--background
+                             clodhopper-board--activity
                              clodhopper-board--schedule clodhopper-board--todo
                              clodhopper-board--setup))
             (condition-case err
@@ -374,6 +418,7 @@ workspace skill folders."
                                    (setq clodhopper-board--timer nil)
                                    (clodhopper-board-refresh)))))))
 (add-hook 'clodhopper-session-change-hook #'clodhopper-board--soon)
+(add-hook 'clodhopper-background-change-hook #'clodhopper-board--soon)
 (add-hook 'kill-buffer-hook
           (lambda () (when clodhopper--kind (run-at-time 0.1 nil #'clodhopper-board--soon))))
 

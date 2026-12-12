@@ -1067,7 +1067,7 @@ throwaway sessions file and activity list."
        (clodhopper-schedule-add "Claude: morning" "09:00" "weekdays" "triage issues")
        (clodhopper-session-event id "StatusLine" nil nil '((cost . 1.25) (context . 30)))
        (clodhopper-session-event id "PostToolUse" nil nil '((tool . "Edit") (file . "/tmp/auth.py")))
-       (clodhopper-board-show)
+       (let ((clodhopper-background-sessions nil)) (clodhopper-board-show))
        (unwind-protect
            (let ((text (with-current-buffer clodhopper-board-buffer (buffer-string))))
              (should (get-buffer-window clodhopper-board-buffer))
@@ -1103,6 +1103,67 @@ throwaway sessions file and activity list."
              (should (plist-get (car (clodhopper-todos)) :done)))
          (clodhopper-board-hide)
          (let ((b (get-file-buffer (clodhopper-todo-file)))) (when b (kill-buffer b))))))))
+
+(ert-deftest clodhopper-test-board-background ()
+  "The Board lists Claude Code's background sessions, from
+`claude agents --json', with Attach, Logs and Stop."
+  (let* ((json "[{\"pid\":1,\"cwd\":\"/tmp\",\"kind\":\"interactive\",\"sessionId\":\"aaa\",\"name\":\"in a tab\",\"status\":\"idle\"},
+                 {\"pid\":2,\"cwd\":\"/tmp\",\"kind\":\"background\",\"id\":\"bg1\",\"sessionId\":\"bbb\",\"name\":\"nightly docs\",\"status\":\"busy\",\"startedAt\":1797077482983}]")
+         (sessions (clodhopper-background--parse json)))
+    ;; interactive sessions are left out; the short id is preferred
+    (should (equal (mapcar #'clodhopper-background-name sessions) '("nightly docs")))
+    (should (equal (clodhopper-background-id (car sessions)) "bg1"))
+    (should (equal (clodhopper-background-id '((sessionId . "bbb"))) "bbb"))
+    (should-not (clodhopper-background--parse "not json"))
+    (clodhopper-test-with-clod
+     (clodhopper-test-with-panel "nightly docs"
+       ;; Claude Code stands in as a script that ignores its arguments
+       ;; and stays running, as `claude attach' does
+       (let* ((clodhopper-background-sessions sessions)
+              (clodhopper-claude-program
+               (let ((script (expand-file-name "claude" clodhopper-clod-dir)))
+                 (with-temp-file script (insert "#!/bin/sh\nexec cat\n"))
+                 (set-file-modes script #o755)
+                 script))
+              ran)
+         (cl-letf (((symbol-function 'clodhopper-background-fetch) #'ignore)
+                   ((symbol-function 'clodhopper-background--run)
+                    (lambda (args) (push args ran) "some output\n"))
+                   ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+           (clodhopper-board-show)
+           (unwind-protect
+               (let ((button (lambda (label)
+                               (with-current-buffer clodhopper-board-buffer
+                                 (goto-char (point-min))
+                                 (search-forward label)
+                                 (button-activate (button-at (match-beginning 0)))))))
+                 (let ((text (with-current-buffer clodhopper-board-buffer (buffer-string))))
+                   (dolist (expected '("Background" "nightly docs  busy" "[Attach]" "[Logs]"
+                                       "[Agent View]"))
+                     (ert-info (expected :prefix "shows: ")
+                       (should (string-match-p (regexp-quote expected) text))))
+                   (should-not (string-match-p "in a tab" text)))
+                 (funcall button "[Logs]")
+                 (should (equal (car ran) '("logs" "bg1")))
+                 (should (string-match-p "some output"
+                                         (with-current-buffer "Logs: nightly docs" (buffer-string))))
+                 (funcall button "[Stop]")
+                 (should (equal (car ran) '("stop" "bg1")))
+                 ;; Attach opens a dock tab running `claude attach', and the
+                 ;; session leaves the Background list while it's attached.
+                 ;; (The Board is hidden first: in batch mode, starting vterm
+                 ;; beside a side window crashes Emacs's line-number code.)
+                 (clodhopper-board-hide)
+                 (funcall button "[Attach]")
+                 (let ((tab (get-buffer "nightly docs")))
+                   (should tab)
+                   (should (equal (buffer-local-value 'clodhopper--background-id tab) "bg1"))
+                   (should (eq (buffer-local-value 'mousemacs-buffer-area tab) 'dock))
+                   (should-not clodhopper-background-sessions)
+                   (should-not (clodhopper-background--parse json))))
+             (clodhopper-board-hide)
+             (let ((logs (get-buffer "Logs: nightly docs")))
+               (when logs (kill-buffer logs))))))))))
 
 (ert-deftest clodhopper-test-schedule ()
   "Scheduled prompts run on their days, at their time, once."
