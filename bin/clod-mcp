@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""clod-mcp: the Clodhopper editor as an MCP server, for Claude Code.
+
+The same operations as the clod command, as MCP tools: Claude Code
+lists them, calls them with typed arguments, and can allow or ask
+for each one.  It talks to Emacs through clod (bin/clod).  There's no
+eval tool: that stays behind `clod eval', which asks every time.
+
+Outside a Clodhopper terminal it offers no tools.
+
+Registered in the workspace's .mcp.json; speaks MCP over stdio
+(newline-delimited JSON-RPC 2.0).
+"""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+_loader = importlib.machinery.SourceFileLoader("clod", os.path.join(HERE, "clod"))
+_spec = importlib.util.spec_from_loader("clod", _loader)
+clod = importlib.util.module_from_spec(_spec)
+_loader.exec_module(clod)
+
+IN_CLODHOPPER = bool(os.environ.get("CLODHOPPER") or os.environ.get("EMACS_SOCKET_NAME"))
+
+
+def tool(name, description, properties=None, required=()):
+    return {"name": name, "description": description,
+            "inputSchema": {"type": "object", "properties": properties or {},
+                            "required": list(required)}}
+
+
+S = {"type": "string"}
+B = {"type": "boolean"}
+
+TOOLS = [
+    tool("editor_tabs",
+         "List the editor's tabs by area (editor: files, views; dock: terminals, "
+         "Claude Code sessions, output), with each session's state and mode."),
+    tool("editor_selection",
+         "What Seamus is looking at in the editor: the tab, its file, the cursor's "
+         "line, and the selected text if any. Use when he says 'this' or 'here'."),
+    tool("editor_open", "Open a file in the editor, at a line if given. Doesn't take focus unless asked.",
+         {"file": dict(S, description="path to the file"),
+          "line": {"type": "integer", "description": "line to show"},
+          "focus": dict(B, description="select it (only if Seamus asks to see it now)")},
+         ["file"]),
+    tool("editor_show",
+         "Show text as a read-only tab, replacing it if a view of yours has that name. "
+         "Use for diffs, plans, notes, results. Refuses names of Seamus's own tabs.",
+         {"name": dict(S, description="the tab's name, e.g. 'Changes: api'"),
+          "text": S,
+          "format": {"type": "string", "enum": ["text", "markdown", "diff"]},
+          "dock": dict(B, description="in the dock rather than the editor"),
+          "focus": B},
+         ["name", "text"]),
+    tool("editor_read", "The text of a tab, including unsaved changes.",
+         {"name": S}, ["name"]),
+    tool("editor_message", "Show a short message at the bottom of Emacs.",
+         {"text": S}, ["text"]),
+    tool("editor_close",
+         "Close a tab. Refuses unsaved work; closes a running terminal or session only with force.",
+         {"name": S, "force": B}, ["name"]),
+    tool("session_status",
+         "A terminal or Claude Code session tab's state: working, waiting (needs Seamus), "
+         "done; its permission mode and finished turns.",
+         {"name": S}, ["name"]),
+]
+
+
+def run_tool(name, args):
+    """Call the clod operation for tool NAME; return (text, is_error)."""
+    ops = {"editor_tabs": ("tabs", {}),
+           "editor_selection": ("selection", {}),
+           "editor_open": ("open", {"file": os.path.abspath(os.path.expanduser(args.get("file", ""))),
+                                    "line": args.get("line"), "focus": bool(args.get("focus"))}),
+           "editor_show": ("show", {"name": args.get("name"), "text": args.get("text", ""),
+                                    "mode": args.get("format") or "text",
+                                    "dock": bool(args.get("dock")), "focus": bool(args.get("focus"))}),
+           "editor_read": ("read", {"name": args.get("name")}),
+           "editor_message": ("message", {"text": args.get("text", "")}),
+           "editor_close": ("close", {"name": args.get("name"), "force": bool(args.get("force"))}),
+           "session_status": ("status", {"name": args.get("name")})}
+    if name not in ops:
+        return "Unknown tool: %s" % name, True
+    op, req = ops[name]
+    req["op"] = op
+    try:
+        reply = clod.call(req)
+    except SystemExit:
+        return "Emacs didn't answer: it may be busy or frozen", True
+    if not reply.get("ok"):
+        return reply.get("error", "failed"), True
+    reply.pop("ok", None)
+    if op == "read":
+        return reply.get("text", ""), False
+    return json.dumps(reply, indent=2), False
+
+
+def respond(id_, result=None, error=None):
+    msg = {"jsonrpc": "2.0", "id": id_}
+    if error is not None:
+        msg["error"] = error
+    else:
+        msg["result"] = result
+    sys.stdout.write(json.dumps(msg) + "\n")
+    sys.stdout.flush()
+
+
+def main():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        method, id_ = msg.get("method"), msg.get("id")
+        params = msg.get("params") or {}
+        if id_ is None:            # a notification: nothing to answer
+            continue
+        if method == "initialize":
+            respond(id_, {"protocolVersion": params.get("protocolVersion", "2025-06-18"),
+                          "capabilities": {"tools": {}},
+                          "serverInfo": {"name": "clodhopper", "version": "1"},
+                          "instructions": "Tools for the Clodhopper editor Claude runs in. "
+                                          "Don't take focus unless Seamus asks."})
+        elif method == "ping":
+            respond(id_, {})
+        elif method == "tools/list":
+            respond(id_, {"tools": TOOLS if IN_CLODHOPPER else []})
+        elif method == "tools/call":
+            text, is_error = run_tool(params.get("name"), params.get("arguments") or {})
+            respond(id_, {"content": [{"type": "text", "text": text}], "isError": is_error})
+        else:
+            respond(id_, error={"code": -32601, "message": "Method not found: %s" % method})
+
+
+if __name__ == "__main__":
+    main()

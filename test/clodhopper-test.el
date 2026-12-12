@@ -1133,6 +1133,58 @@ throwaway sessions file and activity list."
         (should (equal (plist-get item :tool) "Write"))
         (should-not (string-match-p "xxxx" (format "%S" item)))))))
 
+;;;; The MCP server
+
+(defun clodhopper-test-mcp (env &rest messages)
+  "Send MESSAGES (alists) to clod-mcp with extra ENV; return its replies."
+  (let* ((process-environment (append env process-environment))
+         (output (generate-new-buffer " mcp-output"))
+         (proc (make-process :name "clod-mcp" :buffer output :connection-type 'pipe
+                             :sentinel #'ignore
+                             :command (list (expand-file-name "clod-mcp" clodhopper-bin-dir)))))
+    (unwind-protect
+        (progn
+          (dolist (m messages)
+            (process-send-string proc (concat (json-encode m) "\n")))
+          (process-send-eof proc)
+          (let ((deadline (+ (float-time) 15)))
+            (while (and (process-live-p proc) (< (float-time) deadline))
+              (accept-process-output proc 0.1)))
+          (with-current-buffer output
+            (let ((json-object-type 'alist) (json-array-type 'list) (json-false nil))
+              (mapcar #'json-read-from-string (split-string (buffer-string) "\n" t)))))
+      (kill-buffer output))))
+
+(ert-deftest clodhopper-test-mcp-server ()
+  "clod-mcp lists the editor tools in Clodhopper (none outside), and a
+tool call reaches Emacs."
+  (unless (bound-and-true-p server-process) (server-start))
+  (let* ((init '((jsonrpc . "2.0") (id . 1) (method . "initialize")
+                 (params (protocolVersion . "2025-06-18"))))
+         (list-tools '((jsonrpc . "2.0") (id . 2) (method . "tools/list")))
+         (socket (concat "EMACS_SOCKET_NAME=" (expand-file-name server-name server-socket-dir)))
+         (inside (clodhopper-test-mcp (list "CLODHOPPER=1" socket) init list-tools))
+         (outside (clodhopper-test-mcp (list "CLODHOPPER" "EMACS_SOCKET_NAME") init list-tools)))
+    (should (equal (alist-get 'name (alist-get 'serverInfo (alist-get 'result (car inside))))
+                   "clodhopper"))
+    (should (member "editor_show"
+                    (mapcar (lambda (tool) (alist-get 'name tool))
+                            (alist-get 'tools (alist-get 'result (cadr inside))))))
+    (should-not (seq-find (lambda (tool) (string-match-p "eval" (alist-get 'name tool)))
+                          (alist-get 'tools (alist-get 'result (cadr inside)))))
+    (should (null (alist-get 'tools (alist-get 'result (cadr outside)))))
+    ;; a call, through clod to this Emacs
+    (unwind-protect
+        (let* ((replies (clodhopper-test-mcp
+                         (list "CLODHOPPER=1" socket) init
+                         '((jsonrpc . "2.0") (id . 3) (method . "tools/call")
+                           (params (name . "editor_show")
+                                   (arguments (name . "clod-test-mcp") (text . "hello from MCP"))))))
+               (result (alist-get 'result (cadr replies))))
+          (should-not (alist-get 'isError result))
+          (should (equal (with-current-buffer "clod-test-mcp" (buffer-string)) "hello from MCP")))
+      (when (get-buffer "clod-test-mcp") (kill-buffer "clod-test-mcp")))))
+
 ;;;; Setting up a new machine
 
 (ert-deftest clodhopper-test-setup ()

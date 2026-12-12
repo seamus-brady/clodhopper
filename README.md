@@ -96,7 +96,9 @@ clod message TEXT
 echo '(emacs-version)' | clod eval           # anything else, in Emacs Lisp
 ```
 
-It prints JSON and never takes focus unless given `--focus`. It enforces the house rules rather than trusting the caller:
+Claude Code also gets these as MCP tools (`bin/clod-mcp`, registered in the workspace's `.mcp.json`): `editor_tabs`, `editor_selection`, `editor_open`, `editor_show`, `editor_read`, `editor_message`, `editor_close`, `session_status`. They have typed arguments and no shell, and there's deliberately no eval tool.
+
+`clod` prints JSON and never takes focus unless given `--focus`. It enforces the house rules rather than trusting the caller:
 - it never closes or overwrites unsaved work, files and Untitled buffers alike;
 - `show` only replaces views it made;
 - running terminals close only with `--force`;

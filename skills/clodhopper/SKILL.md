@@ -34,6 +34,16 @@ Use these words with Seamus. They are also what the commands mean.
 | **workspace** | `~/Clod/workspace`, this repo: rules, notes, plans, and your Emacs tools in `emacs/`. |
 | **bench** | `~/Clod/bench`: your clones of repos. |
 
+## MCP tools: the editor, directly
+
+In Clodhopper you also have the editor as MCP tools (server `clodhopper`):
+`editor_tabs`, `editor_selection`, `editor_open`, `editor_show`, `editor_read`,
+`editor_message`, `editor_close` and `session_status`. They do what the `clod`
+commands of the same names do, with typed arguments and no shell, and
+they're allowed without asking: prefer them. Use `clod` for what they don't
+cover (terminals, sessions, the dock, waiting for replies) and `clod eval`
+as the last resort.
+
 ## The `clod` command
 
 `clod` scripts the editor from your terminal and prints JSON. It is on the

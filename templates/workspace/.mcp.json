@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "clodhopper": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "exec \"${CLODHOPPER_BIN:-$HOME/.emacs.d/bin}/clod-mcp\""
+      ]
+    }
+  }
+}
