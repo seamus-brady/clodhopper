@@ -33,7 +33,10 @@
 (require 'cl-lib)
 (require 'clodhopper-terminal)
 
-(use-package websocket :ensure t)
+(use-package websocket
+  :ensure t
+  ;; GNU ELPA's copy fails its signature check on some Emacs installs
+  :pin melpa)
 (require 'websocket)
 
 (defcustom clodhopper-ide t
