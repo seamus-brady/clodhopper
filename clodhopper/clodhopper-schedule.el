@@ -175,7 +175,7 @@ runs once at its time.")
 
 (defun clodhopper-todo-add (text)
   "Add TEXT to Seamus's todo list for Claude."
-  (interactive "sNew todo for Claude: ")
+  (interactive (list (read-string "New todo for Claude: ")))
   (let ((buffer (find-file-noselect (clodhopper-todo-file))))
     (with-current-buffer buffer
       (when (buffer-modified-p)

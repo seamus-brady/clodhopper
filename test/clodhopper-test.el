@@ -1078,6 +1078,26 @@ throwaway sessions file and activity list."
                                      "@web: add rate limiting" "Skills" "MCP servers"))
                (ert-info (expected :prefix "shows: ")
                  (should (string-match-p (regexp-quote expected) text))))
+             ;; the Board's [Add…] buttons ask their questions and add
+             (cl-letf (((symbol-function 'read-string)
+                        (lambda (prompt &rest _)
+                          (cond ((string-prefix-p "Session" prompt) "Claude: evening")
+                                ((string-prefix-p "Time" prompt) "18:30")
+                                ((string-prefix-p "New todo" prompt) "board todo")
+                                (t "from the board"))))
+                       ((symbol-function 'completing-read) (lambda (&rest _) "daily")))
+               (with-current-buffer clodhopper-board-buffer
+                 (goto-char (point-min))
+                 (let (adds)
+                   (while (search-forward "[Add…]" nil t)
+                     (push (button-at (match-beginning 0)) adds))
+                   (should (= (length adds) 2))
+                   (dolist (b adds) (with-current-buffer clodhopper-board-buffer
+                                      (button-activate b))))))
+             (should (assoc '(name . "Claude: evening")
+                            (mapcar (lambda (i) (list (assq 'name i))) (clodhopper-schedules))))
+             (should (seq-find (lambda (todo) (equal (plist-get todo :text) "board todo"))
+                               (clodhopper-todos)))
              ;; ticking a todo on the Board updates TODO.md
              (clodhopper-todo-toggle 2)
              (should (plist-get (car (clodhopper-todos)) :done)))

@@ -54,7 +54,11 @@
 ;;; Drawing
 
 (defun clodhopper-board--button (label action &optional help)
-  (insert-text-button label 'action (lambda (_) (funcall action))
+  "Insert a LABEL button running ACTION; commands are called
+interactively, so they ask for what they need."
+  (insert-text-button label 'action (lambda (_) (if (commandp action)
+                                                    (call-interactively action)
+                                                  (funcall action)))
                       'follow-link t 'help-echo help 'face 'button))
 
 (defun clodhopper-board--heading (text)
