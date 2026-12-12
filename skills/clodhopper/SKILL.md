@@ -34,6 +34,14 @@ Use these words with Seamus. They are also what the commands mean.
 | **workspace** | `~/Clod/workspace`, this repo: rules, notes, plans, and your Emacs tools in `emacs/`. |
 | **bench** | `~/Clod/bench`: your clones of repos. |
 
+## The editor connection
+
+Clodhopper is connected to you as your IDE: you get Seamus's selection
+automatically ("⧉ N lines selected"), and when you ask permission to
+edit, your change appears to him as a diff with Accept and Reject. He
+reads code in the editor, so when you want him to look at something,
+open it there rather than pasting it into your reply.
+
 ## MCP tools: the editor, directly
 
 In Clodhopper you also have the editor as MCP tools (server `clodhopper`):

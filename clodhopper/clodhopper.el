@@ -22,6 +22,7 @@
 (require 'clodhopper-sessions)
 (require 'clodhopper-schedule)
 (require 'clodhopper-board)
+(require 'clodhopper-ide)
 
 ;;; The Clod menu, in the menu bar
 
@@ -66,6 +67,10 @@
 ;;; Scheduled prompts run while Emacs is open
 
 (clodhopper-schedule-start)
+
+;;; Claude Code's editor connection: the selection, diffs to approve
+
+(clodhopper-ide-start)
 
 (provide 'clodhopper)
 

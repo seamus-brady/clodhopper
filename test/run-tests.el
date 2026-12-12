@@ -58,6 +58,10 @@
 (setq clodhopper-reopen-sessions nil)
 (defvar clodhopper-claude-permission-mode)
 (setq clodhopper-claude-permission-mode nil)
+;; the editor connection is started by its own test, with a lock-file
+;; folder of its own, never in ~/.claude/ide
+(defvar clodhopper-ide)
+(setq clodhopper-ide nil)
 (defvar clodhopper-clod-dir)
 (setq clodhopper-clod-dir (expand-file-name "no-clod/" clodhopper-test-home))
 

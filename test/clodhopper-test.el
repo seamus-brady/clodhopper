@@ -1185,6 +1185,176 @@ tool call reaches Emacs."
           (should (equal (with-current-buffer "clod-test-mcp" (buffer-string)) "hello from MCP")))
       (when (get-buffer "clod-test-mcp") (kill-buffer "clod-test-mcp")))))
 
+;;;; Claude Code's editor connection
+
+(defmacro clodhopper-test-with-ide (&rest body)
+  "Run BODY with the editor connection's server running, its lock file
+in a temporary folder."
+  `(let ((clodhopper-ide t)
+         (clodhopper-ide-lock-dir (file-name-as-directory (make-temp-file "clod-ide" t))))
+     (clodhopper-ide-start)
+     (unwind-protect (progn ,@body)
+       (clodhopper-ide-stop)
+       (delete-directory clodhopper-ide-lock-dir t))))
+
+(defun clodhopper-test-ide-connect (&optional headers)
+  "Connect to the server as Claude Code would; return (WS . RECEIVED),
+RECEIVED a list (newest first) of the messages it got, in a cons cell."
+  (let* ((received (list nil))
+         (ws (websocket-open (format "ws://127.0.0.1:%d" clodhopper-ide--port)
+                             :protocols '("mcp")
+                             :custom-header-alist headers
+                             :on-message (lambda (_ws frame)
+                                           (push (let ((json-object-type 'alist)
+                                                       (json-array-type 'list) (json-false nil))
+                                                   (json-read-from-string (websocket-frame-text frame)))
+                                                 (car received)))
+                             :on-error #'ignore)))
+    (let ((deadline (+ (float-time) 3)))
+      (while (and (eq (websocket-ready-state ws) 'connecting) (< (float-time) deadline))
+        (accept-process-output nil 0.05)))
+    (cons ws received)))
+
+(defun clodhopper-test-ide-wait (conn id)
+  "Wait for the reply to request ID on CONN; return it."
+  (let ((deadline (+ (float-time) 3)) reply)
+    (while (and (not (setq reply (seq-find (lambda (m) (equal (alist-get 'id m) id))
+                                           (cadr conn))))
+                (< (float-time) deadline))
+      (accept-process-output nil 0.05))
+    reply))
+
+(defun clodhopper-test-ide-call (conn id method &optional params)
+  "Send request ID METHOD with PARAMS on CONN; return the reply."
+  (websocket-send-text (car conn)
+                       (json-encode `((jsonrpc . "2.0") (id . ,id) (method . ,method)
+                                      ,@(when params `((params . ,params))))))
+  (clodhopper-test-ide-wait conn id))
+
+(defun clodhopper-test-ide-texts (reply)
+  (mapcar (lambda (c) (alist-get 'text c)) (alist-get 'content (alist-get 'result reply))))
+
+(ert-deftest clodhopper-test-ide-lock-and-auth ()
+  "A lock file with a secret token; connections without it are refused."
+  (clodhopper-test-with-ide
+   (let* ((lock (clodhopper-ide--lock-file))
+          (data (let ((json-object-type 'alist)) (json-read-file lock))))
+     (should (equal (alist-get 'transport data) "ws"))
+     (should (equal (alist-get 'authToken data) clodhopper-ide--token))
+     (should (= (file-modes lock) #o600))
+     (should (member (format "CLAUDE_CODE_SSE_PORT=%d" clodhopper-ide--port)
+                     (clodhopper--terminal-environment)))
+     ;; (judged by whether the server accepted it as a client)
+     ;; no token: refused
+     (let ((bad (clodhopper-test-ide-connect)))
+       (accept-process-output nil 0.3)
+       (should (null clodhopper-ide--clients))
+       (ignore-errors (websocket-close (car bad))))
+     ;; a web page (Origin): refused, even with the token
+     (let ((web (clodhopper-test-ide-connect
+                 `(("x-claude-code-ide-authorization" . ,clodhopper-ide--token)
+                   ("Origin" . "https://evil.example")))))
+       (accept-process-output nil 0.3)
+       (should (null clodhopper-ide--clients))
+       (ignore-errors (websocket-close (car web))))
+     ;; with the token: accepted
+     (let ((good (clodhopper-test-ide-connect
+                  `(("x-claude-code-ide-authorization" . ,clodhopper-ide--token)))))
+       (accept-process-output nil 0.3)
+       (should (= (length clodhopper-ide--clients) 1))
+       (websocket-close (car good))))))
+
+(ert-deftest clodhopper-test-ide-tools-and-selection ()
+  "Claude Code's handshake, the tools, and the selection as you move."
+  (clodhopper-test-with-ide
+   (let* ((conn (clodhopper-test-ide-connect
+                 `(("x-claude-code-ide-authorization" . ,clodhopper-ide--token))))
+          (file (make-temp-file "clod-ide" nil ".txt" "one\ntwo\nthree\n"))
+          (buffer (find-file-noselect file)))
+     (unwind-protect
+         (save-window-excursion
+           (let ((init (clodhopper-test-ide-call conn 1 "initialize")))
+             (should (alist-get 'serverInfo (alist-get 'result init)))
+             ;; false is false, not the string "json-false" (Claude Code
+             ;; hung up on that)
+             (should-not (string-match-p "json-false" (format "%S" init))))
+           (let ((names (mapcar (lambda (tool) (alist-get 'name tool))
+                                (alist-get 'tools (alist-get 'result (clodhopper-test-ide-call conn 2 "tools/list"))))))
+             (dolist (name '("openFile" "openDiff" "getCurrentSelection" "getOpenEditors" "getDiagnostics"))
+               (should (member name names)))
+             (should-not (member "executeCode" names)))
+           ;; Seamus selects "two" (line 1, 0-based)
+           (delete-other-windows)
+           (switch-to-buffer buffer)
+           (transient-mark-mode 1)
+           (goto-char (point-min)) (forward-line 1)
+           (set-mark (point)) (end-of-line) (activate-mark)
+           (clodhopper-ide--send-selection)
+           (let ((deadline (+ (float-time) 3)) note)
+             (while (and (not (setq note (seq-find (lambda (m) (equal (alist-get 'method m) "selection_changed"))
+                                                   (cadr conn))))
+                         (< (float-time) deadline))
+               (accept-process-output nil 0.05))
+             (should note)
+             (let ((params (alist-get 'params note)))
+               (should (equal (alist-get 'text params) "two"))
+               (should (equal (alist-get 'line (alist-get 'start (alist-get 'selection params))) 1))
+               (should (equal (alist-get 'character (alist-get 'end (alist-get 'selection params))) 3))))
+           ;; and on request
+           (let ((sel (json-read-from-string
+                       (car (clodhopper-test-ide-texts
+                             (clodhopper-test-ide-call conn 3 "tools/call" '((name . "getCurrentSelection"))))))))
+             (should (equal (alist-get 'text sel) "two")))
+           ;; Claude can't save Seamus's files
+           (should (string-match-p "leaves saving"
+                                   (car (clodhopper-test-ide-texts
+                                         (clodhopper-test-ide-call conn 4 "tools/call"
+                                                                   `((name . "saveDocument")
+                                                                     (arguments (filePath . ,file)))))))))
+       (websocket-close (car conn))
+       (kill-buffer buffer)
+       (delete-file file)))))
+
+(ert-deftest clodhopper-test-ide-diff ()
+  "Proposed changes appear as a diff tab; Accept and Reject answer Claude."
+  (clodhopper-test-with-ide
+   (let* ((conn (clodhopper-test-ide-connect
+                 `(("x-claude-code-ide-authorization" . ,clodhopper-ide--token))))
+          (file (make-temp-file "clod-ide" nil ".txt" "one\ntwo\n")))
+     (unwind-protect
+         (save-window-excursion
+           (delete-other-windows)
+           (let ((args `((old_file_path . ,file) (new_file_path . ,file)
+                         (new_file_contents . "one\nTWO\n") (tab_name . "edit-1"))))
+             (websocket-send-text (car conn)
+                                  (json-encode `((jsonrpc . "2.0") (id . 7) (method . "tools/call")
+                                                 (params (name . "openDiff") (arguments . ,args)))))
+             (let ((deadline (+ (float-time) 3)))
+               (while (and (null clodhopper-ide--pending) (< (float-time) deadline))
+                 (accept-process-output nil 0.05)))
+             (let ((tab (caar clodhopper-ide--pending)))
+               (should (buffer-live-p tab))
+               (should (string-match-p "^\\+TWO" (with-current-buffer tab (buffer-string))))
+               (should (get-buffer-window tab))
+               (with-current-buffer tab (clodhopper-ide-accept)))
+             (should (equal (clodhopper-test-ide-texts (clodhopper-test-ide-wait conn 7))
+                            '("FILE_SAVED" "one\nTWO\n")))
+             ;; the file itself is left to Claude Code to write
+             (should (equal (with-temp-buffer (insert-file-contents file) (buffer-string)) "one\ntwo\n"))
+             ;; closing a proposal's tab rejects it
+             (websocket-send-text (car conn)
+                                  (json-encode `((jsonrpc . "2.0") (id . 8) (method . "tools/call")
+                                                 (params (name . "openDiff")
+                                                         (arguments . ,(cons '(tab_name . "edit-2") args))))))
+             (let ((deadline (+ (float-time) 3)))
+               (while (and (null clodhopper-ide--pending) (< (float-time) deadline))
+                 (accept-process-output nil 0.05)))
+             (kill-buffer (caar clodhopper-ide--pending))
+             (should (equal (car (clodhopper-test-ide-texts (clodhopper-test-ide-wait conn 8)))
+                            "DIFF_REJECTED"))))
+       (websocket-close (car conn))
+       (delete-file file)))))
+
 ;;;; Setting up a new machine
 
 (ert-deftest clodhopper-test-setup ()

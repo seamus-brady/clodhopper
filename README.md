@@ -75,6 +75,16 @@ Clod > **Clod Board** opens a sidebar on the right showing what Claude is doing,
 
 It's fed by Claude Code's hooks and its status line (set in the workspace's `.claude/settings.json`), which run `clod hook` and `clod status-line`. Drag its edge to resize it.
 
+## Claude Code's editor connection
+
+Claude Code connects to Clodhopper the way it connects to VS Code:
+
+- **It sees your selection.** As you select text (or move the cursor) in a file, Claude Code's prompt shows "⧉ N lines selected", and Claude gets the text, with no need to send it.
+- **Its proposed edits arrive as diffs**, in a "Proposed: FILE" tab with **Accept** and **Reject** buttons at the top, when it asks permission to edit (not in auto mode, which edits without asking). Accept lets Claude Code write the file; closing the tab rejects.
+- **It can see your open files** and their problems (Flycheck).
+
+Emacs runs one local server (127.0.0.1, a random port) that every Clodhopper session connects to, found through a lock file in `~/.claude/ide/` with a secret token. Connections without the token, or from web pages, are refused. Claude can't save your files or run code through it. The protocol isn't documented by Anthropic; this follows [claudecode.nvim's write-up](https://github.com/coder/claudecode.nvim/blob/main/PROTOCOL.md). Set `clodhopper-ide` to nil to turn it off.
+
 ## Scripting: the `clod` command
 
 Clodhopper's terminals have a `clod` command for scripting the editor. Claude Code uses it to show you things; you can too.

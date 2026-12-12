@@ -228,6 +228,9 @@ and the address of this Emacs, so `clod' (and emacsclient) reach it."
                       env)))
     (when client
       (setq env (cons (concat "CLODHOPPER_EMACSCLIENT=" client) env)))
+    ;; Claude Code's editor connection (clodhopper-ide.el)
+    (when (fboundp 'clodhopper-ide-environment)
+      (setq env (append (clodhopper-ide-environment) env)))
     (cons "CLODHOPPER=1"
           (cons (concat "CLODHOPPER_BIN=" (directory-file-name clodhopper-bin-dir)) env))))
 
