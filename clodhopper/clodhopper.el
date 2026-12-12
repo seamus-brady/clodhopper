@@ -21,6 +21,7 @@
 (require 'clodhopper-api)
 (require 'clodhopper-sessions)
 (require 'clodhopper-schedule)
+(require 'clodhopper-background)
 (require 'clodhopper-board)
 (require 'clodhopper-ide)
 
@@ -35,6 +36,8 @@
     ["Claude Code Panel" clodhopper-claude-code]
     ["New Claude Code Session" clodhopper-new-claude-session]
     ["Terminal Panel" clodhopper-terminal-toggle]
+    ["Agent View" clodhopper-agent-view
+     :help "Claude Code's background sessions (claude agents)"]
     "--"
     ["Send to Claude Code" clodhopper-send-to-claude :active (use-region-p)]
     ["Paste Image to Claude" clodhopper-paste-image]
