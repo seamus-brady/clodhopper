@@ -9,7 +9,7 @@
 ;; what the Board's buttons ask:
 ;;
 ;; - Attach: open the session in a dock tab (`claude attach ID');
-;; - Logs: show its recent output in a dock tab (`claude logs ID');
+;; - Logs: show its recent output in a dock terminal tab (`claude logs ID');
 ;; - Stop: stop it (`claude stop ID'); its conversation is kept;
 ;; - Agent View: `claude agents' itself, in a dock tab.
 ;;
@@ -135,13 +135,30 @@ leaves the session running in the background."
     (run-hooks 'clodhopper-background-change-hook)
     (pop-to-buffer buffer)))
 
+(defvar-local clodhopper--background-logs nil
+  "In a tab showing a background session's logs: the session's id.")
+(put 'clodhopper--background-logs 'permanent-local t)
+
 (defun clodhopper-background-logs (entry)
-  "Show background session ENTRY's recent output in a dock tab."
+  "Show background session ENTRY's recent output in a dock tab.
+`claude logs' prints the session's screen as a terminal would draw it,
+so it runs in a terminal tab, which replaces the last one for ENTRY."
   (clodhopper--check-claude)
-  (let ((text (clodhopper-background--run (list "logs" (clodhopper-background-id entry)))))
-    (clodhopper-api-show (list :name (format "Logs: %s" (clodhopper-background-name entry))
-                               :text (if (string-empty-p text) "No output yet.\n" text)
-                               :dock t :focus t))))
+  (let* ((id (clodhopper-background-id entry))
+         (old (seq-find (lambda (b) (equal (buffer-local-value 'clodhopper--background-logs b) id))
+                        (buffer-list))))
+    (when old
+      (let ((kill-buffer-query-functions nil)) (kill-buffer old)))
+    (let ((buffer (get-buffer
+                   (cdr (assq 'name (clodhopper-api-terminal
+                                     (list :name (format "Logs: %s" (clodhopper-background-name entry))
+                                           :dir (clodhopper--claude-dir)
+                                           :command (concat clodhopper-claude-program " logs "
+                                                            (shell-quote-argument id))
+                                           :focus t)))))))
+      (with-current-buffer buffer
+        (setq clodhopper--background-logs id))
+      buffer)))
 
 (defun clodhopper-background-stop (entry)
   "Stop background session ENTRY.  Its conversation is kept."

@@ -1143,10 +1143,6 @@ throwaway sessions file and activity list."
                      (ert-info (expected :prefix "shows: ")
                        (should (string-match-p (regexp-quote expected) text))))
                    (should-not (string-match-p "in a tab" text)))
-                 (funcall button "[Logs]")
-                 (should (equal (car ran) '("logs" "bg1")))
-                 (should (string-match-p "some output"
-                                         (with-current-buffer "Logs: nightly docs" (buffer-string))))
                  (funcall button "[Stop]")
                  (should (equal (car ran) '("stop" "bg1")))
                  ;; Attach opens a dock tab running `claude attach', and the
@@ -1155,6 +1151,21 @@ throwaway sessions file and activity list."
                  ;; beside a side window crashes Emacs's line-number code.)
                  (clodhopper-board-hide)
                  (funcall button "[Attach]")
+                 ;; Logs runs `claude logs ID' in a terminal tab, replacing
+                 ;; the last one for that session
+                 (let (sent)
+                   (cl-letf (((symbol-function 'clodhopper--when-ready)
+                              (lambda (_buffer action &rest _)
+                                (cl-letf (((symbol-function 'vterm-send-string)
+                                           (lambda (text &rest _) (push text sent)))
+                                          ((symbol-function 'vterm-send-return) #'ignore))
+                                  (funcall action)))))
+                     (let ((first (clodhopper-background-logs (car sessions)))
+                           (second (clodhopper-background-logs (car sessions))))
+                       (should-not (buffer-live-p first))
+                       (should (equal (buffer-name second) "Logs: nightly docs"))
+                       (should (eq (buffer-local-value 'mousemacs-buffer-area second) 'dock))
+                       (should (string-suffix-p " logs bg1" (car sent))))))
                  (let ((tab (get-buffer "nightly docs")))
                    (should tab)
                    (should (equal (buffer-local-value 'clodhopper--background-id tab) "bg1"))
@@ -1162,7 +1173,8 @@ throwaway sessions file and activity list."
                    (should-not clodhopper-background-sessions)
                    (should-not (clodhopper-background--parse json))))
              (clodhopper-board-hide)
-             (let ((logs (get-buffer "Logs: nightly docs")))
+             (let ((logs (get-buffer "Logs: nightly docs"))
+                   (kill-buffer-query-functions nil))
                (when logs (kill-buffer logs))))))))))
 
 (ert-deftest clodhopper-test-schedule ()
