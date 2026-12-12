@@ -14,7 +14,7 @@
 ;;   clod claude NAME                   a new Claude Code session
 ;;   clod send NAME [--enter]           type text (stdin) into a terminal
 ;;   clod read NAME                     the text of a tab
-;;   clod selection                     what Seamus is looking at
+;;   clod selection                     what the user is looking at
 ;;   clod focus|close NAME, clod move NAME dock|editor [--focus], clod rename NAME NEW
 ;;   clod dock show|hide|bottom|right
 ;;   clod message TEXT
@@ -45,7 +45,7 @@
 ;;; Helpers
 
 (defun clodhopper-api--no-question (&rest _)
-  (error "This would ask Seamus a question in Emacs, which would hang clod"))
+  (error "This would ask the user a question in Emacs, which would hang clod"))
 
 (defmacro clodhopper-api--without-questions (&rest body)
   "Run BODY so that anything asking a question fails instead of waiting."
@@ -83,8 +83,8 @@ buffer Emacs would offer to save (such as Untitled)."
   "Call FN, which shows BUFFER somewhere, without taking focus.
 Afterwards the selected window is selected again.  If it is the dock,
 it also shows what it showed before, unless that was BUFFER itself:
-the caller is usually a session in the dock with Seamus typing to it,
-and a tab shown in its window would get his typing.  BUFFER still
+the caller is usually a session in the dock with the user typing to it,
+and a tab shown in its window would get their typing.  BUFFER still
 gets its tab in its area."
   (let* ((window (selected-window))
          (shown (window-buffer window))
@@ -264,7 +264,7 @@ terminal or Claude Code session only with :force."
   (let* ((buffer (clodhopper-api--tab (plist-get args :name)))
          (process (get-buffer-process buffer)))
     (when (clodhopper-api--unsaved-p buffer)
-      (error "%S has unsaved changes: only Seamus can save or close it"
+      (error "%S has unsaved changes: only the user can save or close it"
              (plist-get args :name)))
     (when (and process (process-live-p process) (not (plist-get args :force)))
       (error "%S is still running: close it with --force if you mean to"
@@ -285,7 +285,7 @@ blank lines a terminal's screen ends with."
                      text)))))))
 
 (defun clodhopper-api-selection (_args)
-  "What Seamus is looking at in the editor: the tab, its file, the
+  "What the user is looking at in the editor: the tab, its file, the
 cursor's line, and the selected text if there is any."
   (let* ((window (mousemacs-editor-window))
          (buffer (and window (window-buffer window))))

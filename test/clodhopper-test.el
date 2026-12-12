@@ -746,7 +746,7 @@ terminals only with force."
    (let ((notes (clodhopper-test-untitled "clod-test-notes" "line one\nline two\nline three\n")))
      (should (equal (alist-get 'text (clodhopper-test-api "read" :name "clod-test-notes"))
                     "line one\nline two\nline three\n"))
-     ;; Seamus is looking at it, with "line two" selected
+     ;; the user is looking at it, with "line two" selected
      (switch-to-buffer notes)
      (transient-mark-mode 1)
      (goto-char (point-min)) (forward-line 1)
@@ -1252,7 +1252,7 @@ RECEIVED a list (newest first) of the messages it got, in a cons cell."
              (should (equal (sort names #'string<)
                             '("closeAllDiffTabs" "close_tab" "getCurrentSelection"
                               "getLatestSelection" "openDiff"))))
-           ;; Seamus selects "two" (line 1, 0-based)
+           ;; the user selects "two" (line 1, 0-based)
            (delete-other-windows)
            (switch-to-buffer buffer)
            (transient-mark-mode 1)

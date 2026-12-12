@@ -9,7 +9,7 @@
 ;;   for itself;
 ;; - Activity: files edited and commands run, newest first;
 ;; - Scheduled: prompts Clodhopper sends at set times (schedule.json);
-;; - Todo for Claude: Seamus's checklist (TODO.md);
+;; - Todo for Claude: the user's checklist (TODO.md);
 ;; - Claude setup: skills, MCP servers, hooks, CLAUDE.md, memory, tools.
 ;;
 ;; It redraws itself as Claude Code's hooks report (see

@@ -5,7 +5,7 @@
 ;; Claude Code can connect to an editor (as it does to VS Code), which
 ;; gives it:
 ;;
-;; - what Seamus has selected, or where his cursor is, as he moves
+;; - what the user has selected, or where their cursor is, as they move
 ;;   around (no need to send it);
 ;; - its proposed edits as diffs in the editor, with Accept and Reject
 ;;   buttons, when it asks permission to edit.
@@ -25,7 +25,7 @@
 ;; The protocol isn't documented by Anthropic; this follows
 ;; claudecode.nvim's PROTOCOL.md (reverse-engineered from the VS Code
 ;; extension).  There is no executeCode tool, and Claude can't save or
-;; open Seamus's files through it.
+;; open the user's files through it.
 
 ;;; Code:
 
@@ -52,7 +52,7 @@
 (defvar clodhopper-ide--token nil "The secret Claude Code must send.")
 (defvar clodhopper-ide--clients nil "Connected Claude Code sessions (websockets).")
 (defvar clodhopper-ide--pending nil
-  "Diffs waiting for Seamus: an alist of (BUFFER . (WS ID TAB-NAME)).")
+  "Diffs waiting for the user: an alist of (BUFFER . (WS ID TAB-NAME)).")
 
 ;;; The lock file Claude Code looks for
 
@@ -186,7 +186,7 @@ from a web page; let the rest through to websocket.el."
             ("tools/call"
              (let ((result (clodhopper-ide--call ws id (cdr (assq 'name params))
                                                  (cdr (assq 'arguments params)))))
-               ;; openDiff answers later, when Seamus decides
+               ;; openDiff answers later, when the user decides
                (unless (eq result 'deferred)
                  (clodhopper-ide--reply ws id result))))
             (_ (clodhopper-ide--send ws `((id . ,id) (error (code . -32601)
@@ -206,7 +206,7 @@ from a web page; let the rest through to websocket.el."
 described to Claude, which costs context in every session."
   (let ((s '((type . "string"))))
     (vector
-     `((name . "openDiff") (description . "Show proposed changes to a file for Seamus to accept or reject")
+     `((name . "openDiff") (description . "Show proposed changes to a file for the user to accept or reject")
        (inputSchema . ,(clodhopper-ide--schema `((old_file_path . ,s) (new_file_path . ,s)
                                                  (new_file_contents . ,s) (tab_name . ,s))
                                                '("old_file_path" "new_file_path" "new_file_contents" "tab_name"))))
@@ -263,7 +263,7 @@ described to Claude, which costs context in every session."
 
 (defun clodhopper-ide--open-diff (ws id old-file new-file contents tab-name)
   "Show Claude's proposed CONTENTS for NEW-FILE as a diff with Accept and
-Reject buttons; answer request ID on WS when Seamus decides."
+Reject buttons; answer request ID on WS when the user decides."
   (clodhopper-ide--close-diff tab-name)
   (let ((buffer (generate-new-buffer (format "Proposed: %s" (file-name-nondirectory new-file)))))
     (with-current-buffer buffer
@@ -333,7 +333,7 @@ Reject buttons; answer request ID on WS when Seamus decides."
       (clodhopper-ide--reply ws id (clodhopper-ide--text "DIFF_REJECTED" tab-name)))))
 (add-hook 'kill-buffer-hook #'clodhopper-ide--diff-killed)
 
-;;; The selection, as Seamus moves around
+;;; The selection, as the user moves around
 
 (defvar clodhopper-ide--last-selection nil)
 (defvar clodhopper-ide--selection-timer nil)

@@ -23,8 +23,8 @@
 ;;; Tab markers
 
 (defvar-local clodhopper--attention nil
-  "Why this session wants Seamus: `waiting' (a question, or input) or
-`done' (finished).  nil once he has looked.")
+  "Why this session wants the user: `waiting' (a question, or input) or
+`done' (finished).  nil once they have looked.")
 
 (defvar-local clodhopper--claude-id nil
   "Claude Code's id for the session in this tab, for `claude --resume'.")
@@ -32,7 +32,7 @@
 
 (defvar-local clodhopper--state nil
   "What the session is doing, from its hooks: `starting', `working',
-`waiting' (needs Seamus) or `done' (finished its turn).")
+`waiting' (needs the user) or `done' (finished its turn).")
 
 (defvar-local clodhopper--turns 0
   "How many turns the session has finished (or stopped to ask), so
@@ -54,7 +54,7 @@
                     (buffer-list))))
 
 (defun clodhopper--looking-at-p (buffer)
-  "Non-nil if Seamus is looking at BUFFER: it's in the selected window."
+  "Non-nil if the user is looking at BUFFER: it's in the selected window."
   (eq buffer (window-buffer (selected-window))))
 
 (defvar-local clodhopper--info nil

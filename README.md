@@ -6,6 +6,10 @@
 
 Mousemacs is the base layer: Clodhopper loads it as a git submodule, so everything in Mousemacs (tabs, Ctrl keys, the right-click menu, the file explorer) works the same here.
 
+Claude Code runs in the editor's dock, and it can script and extend the editor it runs in: it opens files, shows you diffs and results as tabs, starts other sessions and terminals, and writes its own Emacs tools.
+
+> **A personal setup.** Clodhopper is my own Emacs config, shared as-is in case it's useful. Borrow from it freely, but expect it to change without notice, and there's no support. It runs Claude Code in **auto** mode by default (see below for how to change that), and it relies on Claude Code's undocumented editor connection, which a Claude Code update could break.
+
 ## Install (or a new machine)
 
 1. Install Emacs 28 or later, [Claude Code](https://claude.com/claude-code) (log in to it once), and the tools the terminal builds itself with: `brew install cmake libtool` on a Mac (`apt install cmake libtool-bin` on Debian/Ubuntu). [vterm](https://github.com/akermu/emacs-libvterm), the terminal, is a real terminal emulator, so Claude Code draws properly.
@@ -41,7 +45,7 @@ The first time Claude Code runs in a folder it asks whether you trust the folder
 
 ## Colours
 
-Clodhopper uses its own theme, `clodhopper-terminal` (`themes/`): black text on pale yellow, with a darker yellow selection, the colours of Seamus's macOS Terminal profile. Terminals use macOS Terminal's standard colours, which stay readable on yellow; Claude Code's light theme suits it. Choose another theme with Options > Customize Emacs > Custom Themes, or set `mousemacs-theme` in `init.el`.
+Clodhopper uses its own theme, `clodhopper-terminal` (`themes/`): black text on pale yellow, with a darker yellow selection, like a custom macOS Terminal profile. Terminals use macOS Terminal's standard colours, which stay readable on yellow; Claude Code's light theme suits it. Choose another theme with Options > Customize Emacs > Custom Themes, or set `mousemacs-theme` in `init.el`.
 
 ## Claude's folder
 
@@ -125,3 +129,7 @@ git add mousemacs
 ```
 
 Tests run on GitHub Actions for every push and pull request, on Emacs 28 to 31.
+
+## Licence
+
+MIT, like Mousemacs: see [LICENSE](LICENSE).

@@ -1,16 +1,16 @@
-;;; clodhopper-terminal-theme.el --- Seamus's Terminal colours  -*- lexical-binding: t -*-
+;;; clodhopper-terminal-theme.el --- Black on pale yellow, like a macOS Terminal  -*- lexical-binding: t -*-
 
 ;;; Commentary:
 ;;
-;; The colours of Seamus's macOS Terminal profile ("Seamus"): black text
-;; on pale yellow, with a darker yellow selection.  Otherwise like
-;; mousemacs-default.  Terminals (vterm) use macOS Terminal's standard
-;; ANSI colours, which stay readable on yellow.
+;; Black text on pale yellow, like a custom macOS Terminal profile,
+;; with a darker yellow selection.  Otherwise like mousemacs-default.
+;; Terminals (vterm) use macOS Terminal's standard ANSI colours, which
+;; stay readable on yellow.
 
 ;;; Code:
 
 (deftheme clodhopper-terminal
-  "Black on pale yellow, like Seamus's macOS Terminal.")
+  "Black on pale yellow, like a macOS Terminal.")
 
 (let ((paper "#fef49c")       ; Terminal's background
       (ink "#000000")         ; Terminal's text

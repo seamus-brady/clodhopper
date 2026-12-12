@@ -1,4 +1,4 @@
-;;; clodhopper-schedule.el --- Scheduled prompts, and Seamus's todo list for Claude  -*- lexical-binding: t -*-
+;;; clodhopper-schedule.el --- Scheduled prompts, and the user's todo list for Claude  -*- lexical-binding: t -*-
 
 ;;; Commentary:
 ;;
@@ -9,10 +9,10 @@
 ;;
 ;; "days" is "daily", "weekdays", "weekends" or days like "mon,wed,fri".
 ;; While Emacs is open, at that time the prompt is sent to the session
-;; called NAME, starting it if needed.  Seamus and Claude can both edit
+;; called NAME, starting it if needed.  The user and Claude can both edit
 ;; the file; the Board shows it, with Run Now and Add buttons.
 ;;
-;; Seamus's todo list for Claude: ~/Clod/workspace/TODO.md, a Markdown
+;; The user's todo list for Claude: ~/Clod/workspace/TODO.md, a Markdown
 ;; checklist ("- [ ] @web: add rate limiting").  The Board shows it with
 ;; clickable boxes; Claude reads it and ticks what it has done.
 
@@ -139,7 +139,7 @@ runs once at its time.")
     (clodhopper--write-schedules nil))
   (find-file (clodhopper-schedule-file)))
 
-;;; Seamus's todo list for Claude
+;;; The user's todo list for Claude
 
 (defun clodhopper-todo-file ()
   (expand-file-name "TODO.md" (clodhopper-workspace-dir)))
@@ -174,7 +174,7 @@ runs once at its time.")
     (run-hooks 'clodhopper-session-change-hook)))
 
 (defun clodhopper-todo-add (text)
-  "Add TEXT to Seamus's todo list for Claude."
+  "Add TEXT to the user's todo list for Claude."
   (interactive (list (read-string "New todo for Claude: ")))
   (let ((buffer (find-file-noselect (clodhopper-todo-file))))
     (with-current-buffer buffer
@@ -187,7 +187,7 @@ runs once at its time.")
   (run-hooks 'clodhopper-session-change-hook))
 
 (defun clodhopper-todo-open ()
-  "Open TODO.md, Seamus's todo list for Claude."
+  "Open TODO.md, the user's todo list for Claude."
   (interactive)
   (find-file (clodhopper-todo-file)))
 

@@ -1,11 +1,11 @@
 ---
 name: clodhopper
-description: Use the Clodhopper editor you are running in (Seamus's mouse-first Emacs), when $CLODHOPPER is set. Open files for Seamus, show diffs, notes or results as tabs, start terminals or other Claude Code sessions in the dock, read what he has selected, and build Emacs tools. Use whenever you want to show Seamus something in the editor or work with its tabs, dock or terminals.
+description: Use the Clodhopper editor you are running in (the user's mouse-first Emacs), when $CLODHOPPER is set. Open files for the user, show diffs, notes or results as tabs, start terminals or other Claude Code sessions in the dock, read what they have selected, and build Emacs tools. Use whenever you want to show the user something in the editor or work with its tabs, dock or terminals.
 ---
 
 # Clodhopper
 
-You run inside **Clodhopper**, Seamus's mouse-first Emacs. `$CLODHOPPER` is
+You run inside **Clodhopper**, the user's mouse-first Emacs. `$CLODHOPPER` is
 set in its terminals; if it isn't set, you're not in Clodhopper and this
 skill doesn't apply. Clodhopper is built on **Mousemacs**:
 
@@ -18,7 +18,7 @@ same commit.
 
 ## Words
 
-Use these words with Seamus. They are also what the commands mean.
+Use these words with the user. They are also what the commands mean.
 
 | Word | Meaning |
 |---|---|
@@ -26,20 +26,20 @@ Use these words with Seamus. They are also what the commands mean.
 | **dock** | One window at the bottom (or right). Terminals, Claude Code sessions and output (warnings, logs, results), as tabs. It opens when something goes in it. |
 | **tab** | One buffer. Each area shows only its own tabs. A tab's name is its buffer name. |
 | **file explorer** | The folder tree on the left. |
-| **session** | A Claude Code tab in the dock. You are one. Seamus names them by renaming the tab. A tab shows **●** when its session needs Seamus or has finished; sessions are reopened when Emacs restarts. |
+| **session** | A Claude Code tab in the dock. You are one. The user names them by renaming the tab. A tab shows **●** when its session needs the user or has finished; sessions are reopened when Emacs restarts. |
 | **terminal** | A shell tab in the dock. |
 | **view** | A read-only tab you made with `clod show`. |
-| **Clod Board** | The sidebar on the right where Seamus watches Claude: sessions, their task lists and subagents, activity, the schedule, his todo list, Claude setup. Fed by your hooks: keep your task list current. |
+| **Clod Board** | The sidebar on the right where the user watches Claude: sessions, their task lists and subagents, activity, the schedule, their todo list, Claude setup. Fed by your hooks: keep your task list current. |
 | **Clod menu** | Clodhopper's menu: Claude Code Panel, Terminal Panel, Send to Claude Code, and others. |
 | **workspace** | `~/Clod/workspace`, this repo: rules, notes, plans, and your Emacs tools in `emacs/`. |
 | **bench** | `~/Clod/bench`: your clones of repos. |
 
 ## The editor connection
 
-Clodhopper is connected to you as your IDE: you get Seamus's selection
+Clodhopper is connected to you as your IDE: you get the user's selection
 automatically ("⧉ N lines selected"), and when you ask permission to
-edit, your change appears to him as a diff with Accept and Reject. He
-reads code in the editor, so when you want him to look at something,
+edit, your change appears to them as a diff with Accept and Reject. They
+reads code in the editor, so when you want them to look at something,
 open it there rather than pasting it into your reply.
 
 ## The `clod` command
@@ -61,7 +61,7 @@ clod status "Claude: docs"                   # starting / working / waiting / do
 clod send "Tests" --enter <<< "npm test"     # type into a terminal tab
 clod send "Claude: docs" --enter --wait <<< "Now the tests"   # message a session, wait for the reply
 clod read NAME                               # a tab's text, unsaved changes too (trailing blank lines dropped)
-clod selection                               # what Seamus is looking at, and what he has selected
+clod selection                               # what the user is looking at, and what they have selected
 clod focus NAME | clod rename NAME NEW
 clod close NAME [--force]                    # --force for a running terminal or session
 clod move NAME dock|editor [--focus]         # e.g. give a session the full width
@@ -76,45 +76,45 @@ tab name and the session name match. They run in your own permission mode,
 once your session has sent a prompt (or `--mode auto|manual|plan|...`).
 `clod claude` returns once the prompt is really in the session; with
 `--enter --wait` it returns when the reply is done (or the session needs
-Seamus): then `clod read NAME`. Don't send a prompt twice: check
+the user): then `clod read NAME`. Don't send a prompt twice: check
 `clod status` first.
 
 `clod hook EVENT` is for Claude Code's hooks (the workspace's settings run
-it), not for you to call. Images Seamus pastes in arrive as file paths on the
+it), not for you to call. Images the user pastes in arrive as file paths on the
 bench (`~/Clod/bench/images/`): read them with the Read tool.
 
 Exit codes: 0 ok, 1 refused (the reason is printed), 2 bad arguments, 3 Emacs
 didn't answer (it may be busy or frozen), 4 `--wait` timed out before the reply. After a 3, Emacs may still carry out
-the request later: check with `clod tabs` before retrying, and tell Seamus
+the request later: check with `clod tabs` before retrying, and tell the user
 rather than retrying in a loop.
 
-`clod eval` asks Seamus for permission every time (so does raw
+`clod eval` asks the user for permission every time (so does raw
 `emacsclient`); the other read-and-show commands don't.
 
-When Seamus says "this", "here" or "what I've got selected", start with
+When the user says "this", "here" or "what I've got selected", start with
 `clod selection`.
 
 ## House rules
 
-- **Don't take focus.** Seamus is usually typing to you. Tabs open without
-  being selected unless you pass `--focus`. Only use it when he asks to see
+- **Don't take focus.** the user is usually typing to you. Tabs open without
+  being selected unless you pass `--focus`. Only use it when they ask to see
   something now. A dock tab you make (`show --dock`, `terminal`)
   doesn't cover your session: it waits in the dock's tab line.
 - **Never touch unsaved work.** `clod` enforces it: `close` refuses
   anything with unsaved changes (files and Untitled buffers alike), and
   `show` only replaces views it made. Don't get round that with `eval`,
-  and don't save his files.
+  and don't save their files.
 - **Reuse your tabs.** Showing to the same name replaces its content, so
   use stable, clear names like `Changes: api`, `Plan`, `Test output`.
-  `show` refuses a name that's already one of Seamus's tabs: pick another.
+  `show` refuses a name that's already one of the user's tabs: pick another.
   Close views you're finished with. Closing a running terminal or session
   needs `--force`: only use it on ones you started.
 - **Other sessions cost money.** `clod claude --enter` starts another Claude
-  working. Ask Seamus first, unless he asked for parallel sessions.
-- **Mouse first.** Seamus works with the mouse. Anything you build should
+  working. Ask the user first, unless they asked for parallel sessions.
+- **Mouse first.** the user works with the mouse. Anything you build should
   have menu items or buttons, not just keys.
 - **Prefer `clod` over `eval`.** Use `eval` for what `clod` can't do.
-  Anything that would ask Seamus a question in Emacs (`y-or-n-p`,
+  Anything that would ask the user a question in Emacs (`y-or-n-p`,
   `read-string`...) fails with an error inside `clod`, rather than hanging;
   design tools so they don't need to ask.
 
@@ -127,7 +127,7 @@ item, a command), write it in Emacs Lisp:
   `;;; -*- lexical-binding: t -*-` and prefix every name with `clod-`.
 - Load it now: `echo '(load "~/Clod/workspace/emacs/NAME.el")' | clod eval`.
   Clodhopper loads `emacs/` at start-up and skips files that fail, with a
-  warning. Seamus can turn that off (Clod > Load Claude's Tools at
+  warning. The user can turn that off (Clod > Load Claude's Tools at
   Start-up, or `CLODHOPPER_NO_TOOLS=1`), so a tool must never be needed
   for Emacs to start or work.
 - Code here runs every time Emacs starts, so treat it like code you'd

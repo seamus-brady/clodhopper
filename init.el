@@ -3,8 +3,8 @@
 ;; settings from Options > Save Options and Customize go in custom.el
 (setq custom-file (expand-file-name "custom.el" user-emacs-directory))
 
-;; Clodhopper's theme: black on pale yellow, like Seamus's macOS
-;; Terminal (themes/).  Set before Mousemacs loads, as it loads the theme.
+;; Clodhopper's theme: black on pale yellow, like a macOS Terminal
+;; (themes/).  Set before Mousemacs loads, as it loads the theme.
 ;; Choose another with Options > Customize Emacs > Custom Themes.
 (add-to-list 'custom-theme-load-path (expand-file-name "themes" user-emacs-directory))
 (defvar mousemacs-theme)

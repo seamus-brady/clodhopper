@@ -18,7 +18,7 @@ file so nothing needs quoting, and prints the reply as JSON.
   clod status NAME                           a tab's state (a session: working,
                                              waiting, done; its mode and turns)
   clod read NAME                             print a tab's text (unsaved changes too)
-  clod selection                             what Seamus is looking at, and his selection
+  clod selection                             what the user is looking at, and their selection
   clod focus NAME                            select a tab
   clod close NAME [--force]                  close a tab (--force: a running terminal)
   clod move NAME dock|editor [--focus]       move a tab to the other area
@@ -237,7 +237,7 @@ def main(argv):
                                   "default: the mode of the session running clod")
     s.add_argument("--enter", action="store_true", help="send the prompt (stdin), not just paste it")
     s.add_argument("--wait", action="store_true",
-                   help="with --enter: wait for the reply (its turn finished, or it needs Seamus)")
+                   help="with --enter: wait for the reply (its turn finished, or it needs the user)")
     s.add_argument("--timeout", type=float, default=900, help="seconds --wait waits (900)")
     s.add_argument("--focus", action="store_true")
 
@@ -259,7 +259,7 @@ def main(argv):
 
     sub.add_parser("read", help="print a tab's text").add_argument("name")
 
-    sub.add_parser("selection", help="what Seamus is looking at")
+    sub.add_parser("selection", help="what the user is looking at")
 
     s = sub.add_parser("move", help="move a tab to the dock or the editor")
     s.add_argument("name")
@@ -358,7 +358,7 @@ def main(argv):
             return 1
         turns = 0
     if a.op in ("claude", "send") and getattr(a, "wait", False) and getattr(a, "enter", False):
-        # wait for the reply: the session's turn finished, or it needs Seamus
+        # wait for the reply: the session's turn finished, or it needs the user
         status = wait_for(reply["name"], lambda st: st.get("turns", 0) > turns
                           or st.get("running") is False, a.timeout)
         reply["state"] = status.get("state")
