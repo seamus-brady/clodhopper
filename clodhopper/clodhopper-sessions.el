@@ -116,6 +116,11 @@ redraws itself from this).")
                                 :status (if (equal event "TaskCompleted")
                                             "completed" "pending"))))))))
 
+(defun clodhopper--agent-type (details)
+  "The subagent's type in hook DETAILS, or \"agent\" if it has none."
+  (let ((type (clodhopper--details details 'agent_type)))
+    (if (and (stringp type) (not (string-empty-p type))) type "agent")))
+
 (defun clodhopper-session-event (id event &optional claude-id mode details)
   "Claude Code in the terminal with id ID reached EVENT, the name of a
 hook (SessionStart, UserPromptSubmit, Notification, Stop, PostToolUse,
@@ -163,19 +168,21 @@ session."
            (unless (member (clodhopper--details details 'tool)
                            '("TodoWrite" "TaskCreate" "TaskUpdate" "TaskList" "TaskGet"))
              (clodhopper--record-activity buffer details)))
+          ;; Claude Code's own helpers (prompt suggestions...) stop as
+          ;; subagents, with no type and no start: they're left out
           ("SubagentStart"
            (push (cons (clodhopper--details details 'agent_id)
-                       (list :type (clodhopper--details details 'agent_type)
+                       (list :type (clodhopper--agent-type details)
                              :state "running" :started (current-time)))
                  clodhopper--subagents))
           ("SubagentStop"
-           (let ((agent (assoc (clodhopper--details details 'agent_id) clodhopper--subagents)))
-             (if agent
-                 (plist-put (cdr agent) :state "done")
-               (push (cons (clodhopper--details details 'agent_id)
-                           (list :type (clodhopper--details details 'agent_type)
-                                 :state "done" :started (current-time)))
-                     clodhopper--subagents))))
+           (let ((agent (assoc (clodhopper--details details 'agent_id) clodhopper--subagents))
+                 (type (clodhopper--details details 'agent_type)))
+             (cond (agent (plist-put (cdr agent) :state "done"))
+                   ((and (stringp type) (not (string-empty-p type)))
+                    (push (cons (clodhopper--details details 'agent_id)
+                                (list :type type :state "done" :started (current-time)))
+                          clodhopper--subagents)))))
           ((or "TaskCreated" "TaskCompleted") (clodhopper--record-task details event))
           ("Stop" (setq clodhopper--crons (clodhopper--details details 'crons))))
         (when lifecycle
