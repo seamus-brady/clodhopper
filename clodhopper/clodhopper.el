@@ -24,6 +24,7 @@
 (require 'clodhopper-background)
 (require 'clodhopper-board)
 (require 'clodhopper-ide)
+(require 'clodhopper-welcome)
 
 ;;; The Clod menu, in the menu bar
 
