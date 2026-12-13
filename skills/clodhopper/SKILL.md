@@ -88,8 +88,9 @@ didn't answer (it may be busy or frozen), 4 `--wait` timed out before the reply.
 the request later: check with `clod tabs` before retrying, and tell the user
 rather than retrying in a loop.
 
-`clod eval` asks the user for permission every time (so does raw
-`emacsclient`); the other read-and-show commands don't.
+`clod eval` and raw `emacsclient` are left to auto mode, which lets
+routine look-ups through and stops risky ones. Still prefer the
+read-and-show commands.
 
 When the user says "this", "here" or "what I've got selected", start with
 `clod selection`.
