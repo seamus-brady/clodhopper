@@ -1351,6 +1351,43 @@ its tab if it is attached."
             (should-not clodhopper-background-sessions))
         (kill-buffer tab)))))
 
+(ert-deftest clodhopper-test-refused-permission-unsticks-tab ()
+  "No hook fires when the user refuses a permission: a tab whose hooks
+last said working, but whose session agent view lists as idle, is
+marked as needing the user, once its hooks have been quiet a while."
+  (clodhopper-test-with-session session
+    (let* ((id (buffer-local-value 'clodhopper--id session))
+           (entries (lambda (status)
+                      `(((kind . "interactive") (sessionId . "s-1") (status . ,status))
+                        ((kind . "interactive") (sessionId . "other") (status . "idle")))))
+           (changes 0)
+           (clodhopper-session-change-hook (list (lambda () (cl-incf changes)))))
+      (clodhopper-session-event id "SessionStart" "s-1")
+      (clodhopper-session-event id "UserPromptSubmit" "s-1")
+      (let ((sent (buffer-local-value 'clodhopper--last-event session))
+            (turns (buffer-local-value 'clodhopper--turns session)))
+        ;; a listing from just after the prompt may lag: ignored
+        (clodhopper-background--correct-tabs (funcall entries "idle") (+ sent 1))
+        (should (eq (buffer-local-value 'clodhopper--state session) 'working))
+        ;; busy: still working
+        (clodhopper-background--correct-tabs (funcall entries "busy") (+ sent 60))
+        (should (eq (buffer-local-value 'clodhopper--state session) 'working))
+        ;; idle, hooks quiet: it needs the user
+        (let ((before changes))
+          (cl-letf (((symbol-function 'clodhopper--looking-at-p) #'ignore))
+            (clodhopper-background--correct-tabs (funcall entries "idle") (+ sent 60)))
+          (should (> changes before)))
+        (should (eq (buffer-local-value 'clodhopper--state session) 'waiting))
+        (should (eq (buffer-local-value 'clodhopper--attention session) 'waiting))
+        (should (= (buffer-local-value 'clodhopper--turns session) (1+ turns)))
+        ;; only once
+        (clodhopper-background--correct-tabs (funcall entries "idle") (+ sent 90))
+        (should (= (buffer-local-value 'clodhopper--turns session) (1+ turns)))
+        ;; done sessions are left alone
+        (clodhopper-session-event id "Stop" "s-1")
+        (clodhopper-background--correct-tabs (funcall entries "idle") (+ (float-time) 60))
+        (should (eq (buffer-local-value 'clodhopper--state session) 'done))))))
+
 (ert-deftest clodhopper-test-new-background-session ()
   "New Background starts `claude --bg' with the prompt, name and mode,
 and watches the session from the start."
