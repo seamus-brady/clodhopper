@@ -489,6 +489,62 @@ waits; if it never gets an answer, the selection is copied instead."
           (clodhopper--paste buffer "y" 0)
           (should (equal sent "y")))))))
 
+;;;; Ask the Clod
+
+(ert-deftest clodhopper-test-ask-menu ()
+  "Ask the Clod is a submenu of the right-click (Edit) menu and the Clod
+menu, with the ready-made questions, Send and Paste Image in it."
+  (dolist (menu '(edit clod))
+    (dolist (command '(clodhopper-ask-explain clodhopper-ask-fix
+                       clodhopper-send-to-claude clodhopper-paste-image))
+      (should (seq-find (lambda (keys)
+                          (and (eq (aref keys 0) 'menu-bar)
+                               (eq (aref keys 1) menu)
+                               (> (length keys) 3)))
+                        (where-is-internal command global-map)))))
+  ;; nothing loose in the right-click menu
+  (should-not (lookup-key global-map [menu-bar edit Send\ to\ Claude\ Code])))
+
+(ert-deftest clodhopper-test-ask-sends-question ()
+  "A ready-made question goes first, then the selection, and Return is
+pressed to send it; Ask My Own Question doesn't press Return."
+  (clodhopper-test-with-panel clodhopper-claude-buffer
+    (let ((clodhopper-claude-program "/bin/cat")
+          sent returns)
+      (clodhopper-claude-code)
+      (cl-letf (((symbol-function 'clodhopper--ready-p) #'always)
+                ((symbol-function 'vterm-send-string)
+                 (lambda (string &optional _paste) (setq sent string)))
+                ((symbol-function 'vterm-send-return)
+                 (lambda () (push (current-buffer) returns)))
+                ((symbol-function 'run-at-time)
+                 (lambda (_time _repeat function &rest args)
+                   (apply function args))))
+        (with-temp-buffer
+          (insert "x = 1")
+          (transient-mark-mode 1)
+          (set-mark (point-min))
+          (goto-char (point-max))
+          (activate-mark)
+          (clodhopper-ask-explain))
+        (should (string-prefix-p "Explain what this does" sent))
+        (should (string-suffix-p "\n\n```\nx = 1\n```\n" sent))
+        (should (equal returns (list (get-buffer clodhopper-claude-buffer))))
+        (setq returns nil)
+        (with-temp-buffer
+          (insert "y")
+          (transient-mark-mode 1)
+          (set-mark (point-min))
+          (goto-char (point-max))
+          (activate-mark)
+          (clodhopper-send-to-claude))
+        (should (equal sent "```\ny\n```\n"))
+        (should-not returns)))))
+
+(ert-deftest clodhopper-test-ask-needs-selection ()
+  (with-temp-buffer
+    (should-error (clodhopper-ask-explain) :type 'user-error)))
+
 (ert-deftest clodhopper-test-send-needs-selection ()
   (with-temp-buffer
     (should-error (clodhopper-send-to-claude) :type 'user-error)))

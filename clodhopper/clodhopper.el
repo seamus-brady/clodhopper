@@ -29,7 +29,7 @@
 
 (easy-menu-define clodhopper-menu global-map
   "The Clodhopper menu."
-  '("Clod"
+  `("Clod"
     ["Clod Board" clodhopper-board-toggle
      :help "Claude at a glance: sessions, activity, schedule, todos, setup"]
     "--"
@@ -41,8 +41,7 @@
     ["Agent View" clodhopper-agent-view
      :help "Claude Code's background sessions (claude agents)"]
     "--"
-    ["Send to Claude Code" clodhopper-send-to-claude :active (use-region-p)]
-    ["Paste Image to Claude" clodhopper-paste-image]
+    ,clodhopper-ask-menu
     ["Interrupt Claude" clodhopper-interrupt-claude
      :active (clodhopper--buffers 'claude)]
     ["Close Claude Session..." clodhopper-close-claude-session
@@ -60,10 +59,7 @@
 ;;; ...and in the right-click (Edit) menu
 
 (easy-menu-add-item nil '("edit") ["---" nil])
-(easy-menu-add-item nil '("edit")
-                    ["Send to Claude Code" clodhopper-send-to-claude :active (use-region-p)])
-(easy-menu-add-item nil '("edit")
-                    ["Paste Image to Claude" clodhopper-paste-image])
+(easy-menu-add-item nil '("edit") clodhopper-ask-menu)
 
 ;;; Claude's own Emacs tools, from its workspace
 
