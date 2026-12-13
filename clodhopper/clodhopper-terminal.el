@@ -429,30 +429,39 @@ program never was ready."
       (run-at-time 0.2 nil #'clodhopper--when-ready buffer function (1- tries)))
      (t (with-current-buffer buffer (setq clodhopper--pending 'failed))))))
 
-(defun clodhopper--paste (buffer text tries)
+(defun clodhopper--paste (buffer text tries &optional submit)
   "Paste TEXT into the terminal in BUFFER once the program is ready.
-Check up to TRIES more times; then copy TEXT so it can be pasted by hand."
+Check up to TRIES more times; then copy TEXT so it can be pasted by hand.
+With SUBMIT, press Return after it, to send it to Claude."
   (when (and (buffer-live-p buffer)
              (process-live-p (get-buffer-process buffer)))
     (cond
      ((clodhopper--ready-p buffer)
       (with-current-buffer buffer
-        (vterm-send-string text t)))
+        (vterm-send-string text t)
+        (when submit
+          ;; a moment for the paste to land, so Return sends it
+          (run-at-time 0.3 nil #'clodhopper--press-return buffer))))
      ((> tries 0)
-      (run-at-time 0.2 nil #'clodhopper--paste buffer text (1- tries)))
+      (run-at-time 0.2 nil #'clodhopper--paste buffer text (1- tries) submit))
      (t
       (kill-new text)
       (message "Claude Code isn't ready: the selection is copied, paste it with Edit > Paste")))))
 
-(defun clodhopper-send-to-claude ()
-  "Paste the selected text into Claude Code, to ask about it there.
-It goes to the Claude Code session on screen, or else the last one
-used, or else a new one.  Nothing is sent to Claude until you type
-your question and press Return in Claude Code."
-  (interactive)
+(defun clodhopper--press-return (buffer)
+  "Press Return in the terminal in BUFFER."
+  (when (and (buffer-live-p buffer)
+             (process-live-p (get-buffer-process buffer)))
+    (with-current-buffer buffer (vterm-send-return))))
+
+(defun clodhopper--send-selection (&optional question)
+  "Paste the selection into Claude Code: the session on screen, or else
+the last one used, or else a new one.  With QUESTION, put it first and
+send the lot to Claude; without, wait for the user to type their own."
   (unless (use-region-p) (user-error "Select some text first"))
   (clodhopper--check-claude)
-  (let* ((text (clodhopper--selection-for-claude))
+  (let* ((text (concat (when question (concat question "\n\n"))
+                       (clodhopper--selection-for-claude)))
          (existing (or (clodhopper--visible 'claude)
                        (car (clodhopper--buffers 'claude))))
          (buffer (or existing (clodhopper--make-claude))))
@@ -461,7 +470,62 @@ your question and press Return in Claude Code."
     ;; a new Claude Code takes a few seconds to start
     (unless (clodhopper--ready-p buffer)
       (message "Waiting for Claude Code to be ready..."))
-    (clodhopper--paste buffer text clodhopper--claude-start-checks)))
+    (clodhopper--paste buffer text clodhopper--claude-start-checks
+                       (and question t))))
+
+(defun clodhopper-send-to-claude ()
+  "Paste the selected text into Claude Code, to ask about it there.
+It goes to the Claude Code session on screen, or else the last one
+used, or else a new one.  Nothing is sent to Claude until you type
+your question and press Return in Claude Code."
+  (interactive)
+  (clodhopper--send-selection))
+
+;;; Ask the Clod: ready-made questions about the selection
+
+(defun clodhopper-ask-explain ()
+  "Ask Claude Code to explain the selected text."
+  (interactive)
+  (clodhopper--send-selection
+   "Explain what this does, in plain words. Don't change anything."))
+
+(defun clodhopper-ask-whats-wrong ()
+  "Ask Claude Code what's wrong with the selected text."
+  (interactive)
+  (clodhopper--send-selection
+   "Is anything wrong with this? Look for bugs and problems, and say what you find. Don't change anything yet."))
+
+(defun clodhopper-ask-fix ()
+  "Ask Claude Code to fix the problems in the selected text."
+  (interactive)
+  (clodhopper--send-selection
+   "Find the problems in this and fix them in the file. Say what you changed."))
+
+(defun clodhopper-ask-tidy ()
+  "Ask Claude Code to tidy up the selected text."
+  (interactive)
+  (clodhopper--send-selection
+   "Tidy this up in the file: make it clearer and simpler without changing what it does."))
+
+(defun clodhopper-ask-tests ()
+  "Ask Claude Code to write tests for the selected text."
+  (interactive)
+  (clodhopper--send-selection
+   "Write tests for this, next to the project's other tests if it has any."))
+
+(defvar clodhopper-ask-menu
+  '("Ask the Clod"
+    ["Explain This" clodhopper-ask-explain :active (use-region-p)]
+    ["What's Wrong With This?" clodhopper-ask-whats-wrong :active (use-region-p)]
+    ["Fix This" clodhopper-ask-fix :active (use-region-p)]
+    ["Tidy This Up" clodhopper-ask-tidy :active (use-region-p)]
+    ["Write Tests for This" clodhopper-ask-tests :active (use-region-p)]
+    "--"
+    ["Ask My Own Question..." clodhopper-send-to-claude :active (use-region-p)
+     :help "Paste the selection into Claude Code and type your question there"]
+    ["Paste Image to Claude" clodhopper-paste-image])
+  "The Ask the Clod submenu, in the Clod menu and the right-click menu.
+Select some text first: the questions are about it.")
 
 ;;; Interrupting and closing sessions
 
