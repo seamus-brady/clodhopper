@@ -118,7 +118,8 @@ def hook_details(event, data):
                           for c in crons if isinstance(c, dict)][:20]
     if event in ("SubagentStart", "SubagentStop"):
         d["agent_id"] = data.get("agent_id")
-        d["agent_type"] = data.get("agent_type") or "agent"
+        # none for Claude Code's own helpers (e.g. prompt suggestions)
+        d["agent_type"] = data.get("agent_type") or ""
     if event in ("TaskCreated", "TaskCompleted"):
         d["task_id"] = data.get("task_id")
         d["subject"] = short(data.get("task_subject"), 120)

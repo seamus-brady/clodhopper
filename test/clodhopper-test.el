@@ -1214,6 +1214,10 @@ throwaway sessions file and activity list."
                                          ((subject . "add tests") (status . "in_progress")))))
       (clodhopper-session-event id "TaskCreated" nil nil '((task_id . "t1") (subject . "update docs")))
       (clodhopper-session-event id "SubagentStart" nil nil '((agent_id . "a1") (agent_type . "Explore")))
+      ;; Claude Code's prompt-suggestion helper: a stop, no type, no start
+      (clodhopper-session-event id "SubagentStop" nil nil '((agent_id . "h1") (agent_type . "")))
+      ;; a real one whose start was missed still shows
+      (clodhopper-session-event id "SubagentStop" nil nil '((agent_id . "a2") (agent_type . "Plan")))
       (clodhopper-session-event id "Stop" nil nil
                                 '((crons ((schedule . "0 9 * * 1-5") (prompt . "check the build")))))
       (with-current-buffer session
@@ -1222,6 +1226,8 @@ throwaway sessions file and activity list."
         (should (equal (mapcar (lambda (todo) (plist-get todo :subject)) clodhopper--todos)
                        '("fix login" "add tests" "update docs")))
         (should (equal (plist-get (cdr (assoc "a1" clodhopper--subagents)) :type) "Explore"))
+        (should-not (assoc "h1" clodhopper--subagents))
+        (should (equal (plist-get (cdr (assoc "a2" clodhopper--subagents)) :type) "Plan"))
         (should (equal (cdr (assq 'prompt (car clodhopper--crons))) "check the build")))
       (should (equal (plist-get (car clodhopper-activity) :file) "/tmp/auth.py"))
       ;; the status line arriving after "finished" doesn't clear the marker
