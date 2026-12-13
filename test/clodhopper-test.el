@@ -1748,4 +1748,30 @@ bench and the skill link; run again, it changes nothing."
     (ert-info ((mapconcat #'identity (reverse warnings) "\n") :prefix "warnings:\n")
       (should-not warnings))))
 
+;;;; The welcome page
+
+(ert-deftest clodhopper-test-welcome-section ()
+  "The welcome page is Clodhopper's, with a Claude section: buttons,
+sessions open and the todo list."
+  (skip-unless (featurep 'mousemacs-welcome))
+  (clodhopper-test-with-clod
+   (let ((clodhopper-claude-program "/bin/cat"))
+     (with-temp-file (clodhopper-todo-file)
+       (insert "- [ ] one\n- [x] two\n- [ ] three\n"))
+     (unwind-protect
+         (save-window-excursion
+           (should (equal mousemacs-welcome-title "Clodhopper"))
+           (should (memq #'clodhopper-welcome-section mousemacs-welcome-sections))
+           (mousemacs-welcome)
+           (let ((text (buffer-string)))
+             (dolist (label '("Clodhopper" "Claude" "Claude Code" "New Session"
+                              "New Background..." "Clod Board" "No sessions open."
+                              "Todo for Claude: 2 items to do." "Ask the Clod"))
+               (should (string-match-p (regexp-quote label) text)))))
+       (when (get-buffer "Welcome") (kill-buffer "Welcome")))
+     (let ((clodhopper-claude-program "no-such-claude"))
+       (with-temp-buffer
+         (clodhopper-welcome-section)
+         (should (string-match-p "isn't installed" (buffer-string))))))))
+
 ;;; clodhopper-test.el ends here
