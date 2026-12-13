@@ -37,6 +37,10 @@
   "What the session is doing, from its hooks: `starting', `working',
 `waiting' (needs the user) or `done' (finished its turn).")
 
+(defvar-local clodhopper--last-event nil
+  "When the session's last hook event came (`float-time'), status line
+apart.")
+
 (defvar-local clodhopper--turns 0
   "How many turns the session has finished (or stopped to ask), so
 `clod --wait' can tell when the next one is over.")
@@ -124,6 +128,8 @@ session."
                                    "Stop" "SessionEnd"))))
     (when buffer
       (with-current-buffer buffer
+        (unless (equal event "StatusLine")
+          (setq clodhopper--last-event (float-time)))
         (when (member mode clodhopper-permission-modes)
           (setq clodhopper--permission-mode mode))
         (when (and claude-id (not (equal claude-id "")))
